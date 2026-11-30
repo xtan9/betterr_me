@@ -49,12 +49,15 @@ export async function POST(request: Request) {
     if (prepared.error) throw new Error('Prepare unavailable');
     if (prepared.data.status !== 'complete') return reply(prepared.data);
     if (input.action === 'effective-date') return reply({ status: 'complete', effectiveDate: prepared.data.effectiveDate });
-    // Each routine snapshot covers the requested date; extend the actual preview range.
-    const coverage = await auth.client.rpc('planner_sleep_routine_coverage', { p_start: addLocalDays(prepared.data.rangeStart, -1), p_end: prepared.data.rangeEnd });
-    if (coverage.error) throw new Error('Routine coverage unavailable');
-    prepared = await admin.rpc('planner_sleep_prepare', { p_owner: auth.userId, p_change: input.change });
-    if (prepared.error) throw new Error('Prepare unavailable');
-    if (prepared.data.status !== 'complete') return reply(prepared.data);
+    if (input.action === 'preview') {
+      // Materialize routine events before issuing the token. Repeating this on save can
+      // advance the planner version and invalidate the very preview being confirmed.
+      const coverage = await auth.client.rpc('planner_sleep_routine_coverage', { p_start: addLocalDays(prepared.data.rangeStart, -1), p_end: prepared.data.rangeEnd });
+      if (coverage.error) throw new Error('Routine coverage unavailable');
+      prepared = await admin.rpc('planner_sleep_prepare', { p_owner: auth.userId, p_change: input.change });
+      if (prepared.error) throw new Error('Prepare unavailable');
+      if (prepared.data.status !== 'complete') return reply(prepared.data);
+    }
     const core = prepared.data as PreparedSleep, events: PlannerEvent[] = [];
     for (let offset = 0; ; offset += 500) {
       const result = await auth.client.from('calendar_events').select('*').eq('user_id', auth.userId).is('sleep_schedule_id', null).order('id').range(offset, offset + 499);

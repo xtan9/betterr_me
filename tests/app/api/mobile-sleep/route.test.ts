@@ -46,6 +46,26 @@ it('rechecks external conflicts at confirmation and saves only an unchanged prev
   expect(await (await POST(request(command))).json()).toEqual({ status: 'complete' });
   expect(m.admin).toHaveBeenCalledWith('planner_sleep_commit', { p_owner: id, p_request: command, p_token: core.token });
 });
+it('saves a reviewed revision with recurring routines and rejects a later planner change', async () => {
+  const revision = { operation: 'revise', expectedVersion: id, startTime: '23:05', endTime: '07:00' };
+  let plannerVersion = 0;
+  m.rpc.mockImplementation(async () => {
+    // Generating routine occurrences can advance the planner version.
+    plannerVersion++;
+    return { data: null };
+  });
+  m.admin.mockImplementation(async name => ({ data: name === 'planner_sleep_prepare'
+    ? { ...core, token: String(plannerVersion) } : { status: 'complete' } }));
+
+  const preview = await (await POST(request({ action: 'preview', change: revision }))).json();
+  const command = { action: 'save', change: revision, operationId: id, previewToken: preview.token };
+  expect(await (await POST(request(command))).json()).toEqual({ status: 'complete' });
+
+  plannerVersion++;
+  const later = { ...command, operationId: '73000000-0000-4000-8000-000000000002' };
+  expect(await (await POST(request(later))).json()).toEqual({ status: 'conflict' });
+  expect(m.admin.mock.calls.filter(([name]) => name === 'planner_sleep_commit')).toHaveLength(1);
+});
 it('never writes when calendar conflict evidence is unavailable', async () => {
   m.external.mockRejectedValue(new Error('offline'));
   expect((await POST(request({ action: 'save', change, operationId: id, previewToken: 'a'.repeat(64) }))).status).toBe(503);
