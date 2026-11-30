@@ -10,6 +10,14 @@ begin
  return new;
 end $$;
 create trigger sleep_fixture_failure after insert on public.calendar_events for each row execute function pg_temp.fail_sleep_write();
+-- Separate HTTP requests get distinct update timestamps. Model that inside this transaction.
+create function pg_temp.advance_coverage_clock() returns trigger language plpgsql as $$
+begin
+ new.updated_at:=old.updated_at+interval '1 second';
+ return new;
+end $$;
+create trigger zz_sleep_fixture_clock before update on public.recurring_task_series
+ for each row when (current_setting('test.sleep_coverage_clock',true)='yes') execute function pg_temp.advance_coverage_clock();
 do $$
 declare owner_id uuid:='73000000-0000-0000-0000-000000000001'; other_id uuid:='73000000-0000-0000-0000-000000000002';
  c jsonb; p jsonb; r jsonb; request jsonb; saved jsonb; first_day date; parent public.calendar_events; exception public.calendar_events; stable_exception public.calendar_events;
@@ -103,5 +111,60 @@ begin
  -- Account deletion, unlike a calendar action, still removes its private schedule.
  delete from public.profiles where id=owner_id;
  if exists(select 1 from public.sleep_schedules where user_id=owner_id) then raise exception 'account deletion blocked'; end if;
+end $$;
+-- The mobile route extends routine coverage both when previewing and when saving.
+do $$
+declare
+ owner_id uuid:=gen_random_uuid();
+ change jsonb:=jsonb_build_object('operation','setup','expectedVersion',null,'timezone','UTC','startTime','23:00','endTime','07:00');
+ preview jsonb; saved jsonb; routine jsonb; item jsonb; pause_request jsonb; result jsonb; first_day date; token text; previous_update timestamptz;
+begin
+ insert into auth.users(id,email,raw_user_meta_data) values(owner_id,'sleep-coverage@example.test','{}');
+ perform set_config('request.jwt.claims',jsonb_build_object('sub',owner_id,'role','authenticated')::text,true);
+ set local role service_role;
+ preview:=public.planner_sleep_prepare(owner_id,change);
+ saved:=public.planner_sleep_commit(owner_id,jsonb_build_object('action','save','change',change,'operationId',gen_random_uuid()),preview->>'token');
+ if saved->>'status' is distinct from 'complete' then raise exception 'Sleep setup failed'; end if;
+ change:=jsonb_build_object('operation','revise','expectedVersion',saved->>'version','startTime','23:05','endTime','07:00');
+ preview:=public.planner_sleep_prepare(owner_id,change);
+ first_day:=(preview->>'rangeStart')::date;
+ set local role authenticated;
+ routine:=public.planner_routine_command(jsonb_build_object('operation','create','operationId',gen_random_uuid(),
+   'title','Walk','date',first_day,'timezone','UTC','startTime','09:00','endTime','09:30','protected',false,
+   'rule','{"frequency":"daily","interval":1}'::jsonb));
+ if routine->>'status' is distinct from 'complete' then raise exception 'Routine setup failed'; end if;
+ -- Paused dates have intentional absences instead of materialized tasks.
+ item:=public.planner_routine_series_snapshot()->'rows'->0;
+ pause_request:=jsonb_build_object('operation','pause','seriesId',routine->>'seriesId','effectiveDate',first_day+1,
+   'expectedSeriesToken',item->'seriesToken','expectedScheduleVersion',item->'scheduleVersion');
+ result:=public.planner_routine_series_preview(pause_request);
+ if result->>'status' is distinct from 'complete' then raise exception 'Routine pause preview failed'; end if;
+ result:=public.planner_routine_series_command(pause_request||jsonb_build_object('operationId',gen_random_uuid(),'previewToken',result->>'token'));
+ if result->>'status' is distinct from 'complete' then raise exception 'Routine pause failed'; end if;
+ perform public.planner_sleep_routine_coverage(first_day-1,(preview->>'rangeEnd')::date);
+ set local role service_role;
+ preview:=public.planner_sleep_prepare(owner_id,change);
+ token:=preview->>'token';
+ set local role authenticated;
+ select updated_at into previous_update from public.recurring_task_series where id=(routine->>'seriesId')::uuid;
+ perform set_config('test.sleep_coverage_clock','yes',true);
+ perform public.planner_sleep_routine_coverage(first_day-1,(preview->>'rangeEnd')::date);
+ set local role service_role;
+ saved:=public.planner_sleep_commit(owner_id,jsonb_build_object('action','save','change',change,'operationId',gen_random_uuid()),token);
+ if saved->>'status' is distinct from 'complete' then raise exception 'Repeat coverage invalidated the reviewed sleep revision: %',saved->>'status'; end if;
+ set local role authenticated;
+ if public.planner_sleep_snapshot()->'schedule'->>'startTime' is distinct from '23:05' then raise exception 'Sleep revision did not persist'; end if;
+ if not exists(select 1 from public.recurring_task_series where id=(routine->>'seriesId')::uuid and updated_at>previous_update)
+ then raise exception 'The confirmation did not exercise a routine timestamp refresh'; end if;
+ -- Changing a real series field must still invalidate a preview before commit.
+ set local role service_role;
+ change:=change||jsonb_build_object('expectedVersion',saved->>'version','startTime','23:10');
+ preview:=public.planner_sleep_prepare(owner_id,change);
+ reset role;
+ update public.recurring_task_series set revision_token=revision_token+1 where id=(routine->>'seriesId')::uuid;
+ set local role service_role;
+ saved:=public.planner_sleep_commit(owner_id,jsonb_build_object('action','save','change',change,'operationId',gen_random_uuid()),preview->>'token');
+ if saved->>'status' is distinct from 'conflict' then raise exception 'A changed series did not invalidate the sleep preview'; end if;
+ reset role;
 end $$;
 rollback;
