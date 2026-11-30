@@ -76,7 +76,8 @@ begin
     update public.routines set version=version where id=template_id;
    elsif kind='delete' then
     -- Retain the identity referenced by recorded workouts, including offline uploads.
-    update public.routines set deleted_at=clock_timestamp(), version=version where id=template_id;
+    -- Legacy selectors require archived_at IS NULL to attach new plans.
+    update public.routines set deleted_at=clock_timestamp(), archived_at=coalesce(archived_at,clock_timestamp()) where id=template_id;
    else update public.routines set archived_at=case kind when 'archive' then coalesce(archived_at,clock_timestamp()) else null end where id=template_id;
    end if;
    if code is null and not fitness_private.valid_template_content(fitness_private.template_dto(template_id)) then raise invalid_parameter_value using message='Invalid template identity graph'; end if;
@@ -138,4 +139,53 @@ begin
  return jsonb_build_object('status','started','workout',to_jsonb(workout)||jsonb_build_object('exercises',entries));
 exception when unique_violation then return jsonb_build_object('status','conflict');
  when invalid_parameter_value or check_violation or numeric_value_out_of_range then return jsonb_build_object('status','invalid_source');
+end $$;
+
+-- Scheduled plans may retain a legacy archived template, but cannot attach a deleted one.
+create or replace function planner_private.routine_before_anytime_command(p_request jsonb) returns jsonb
+language plpgsql security definer set search_path=pg_catalog,public as $$
+declare owner uuid:=auth.uid(); operation uuid; template uuid; prior public.planner_command_receipts; result jsonb; source uuid; before_selection jsonb;
+begin
+ if not p_request ? 'trainingTemplateId' then return planner_private.routine_before_training_template_command(p_request); end if;
+ if owner is null then return jsonb_build_object('status','not-found'); end if;
+ if p_request->>'operation' not in ('create','edit') or jsonb_typeof(p_request->'trainingTemplateId') not in ('string','null') then return jsonb_build_object('status','invalid'); end if;
+ operation:=(p_request->>'operationId')::uuid; template:=(p_request->>'trainingTemplateId')::uuid;
+ if operation is null then return jsonb_build_object('status','invalid'); end if;
+ perform pg_advisory_xact_lock(hashtextextended(owner::text||':planner:'||operation::text,0));
+ select * into prior from public.planner_command_receipts where user_id=owner and operation_id=operation;
+ if found then
+  if prior.request is distinct from p_request then return jsonb_build_object('status','conflict'); end if;
+  return jsonb_set(prior.outcome,'{status}','"already-applied"');
+ end if;
+ if template is not null and not exists(select 1 from public.routines where id=template and user_id=owner and deleted_at is null for share) then return jsonb_build_object('status','not-found'); end if;
+ if p_request->>'operation'='create' then
+  if p_request->>'activityKind' is distinct from 'training' then return jsonb_build_object('status','invalid'); end if;
+ else
+  if not exists(select 1 from public.planner_routine_schedules where series_id=(p_request->>'seriesId')::uuid and user_id=owner and activity_kind='training') then return jsonb_build_object('status','not-found'); end if;
+ end if;
+ if p_request->>'operation'='edit' then
+  select jsonb_build_object('occurrenceId',p_request->>'occurrenceId','overridden',m.template_overridden,'templateId',m.template_id)
+   into before_selection from fitness_private.training_occurrence_metadata m where m.occurrence_id=(p_request->>'occurrenceId')::uuid;
+  before_selection:=coalesce(before_selection,jsonb_build_object('occurrenceId',p_request->>'occurrenceId','overridden',false,'templateId',null));
+ end if;
+ result:=planner_private.routine_before_training_template_command(p_request-'trainingTemplateId');
+ if result->>'status' not in ('complete','already-applied') then return result; end if;
+ if p_request->>'operation'='create' then
+  source:=(result->>'seriesId')::uuid;
+  update public.planner_routine_schedules set training_template_id=template where series_id=source and user_id=owner;
+ else
+  insert into fitness_private.training_occurrence_metadata(occurrence_id,template_overridden,template_id)
+   values((p_request->>'occurrenceId')::uuid,true,template)
+   on conflict on constraint training_occurrence_metadata_pkey do update set template_overridden=true,template_id=excluded.template_id;
+  -- The existing edit already advances occurrence/task versions. Its returned
+  -- Steps Undo must include the sidecar without invalidating its own snapshot.
+  if result->>'changeId' is not null then
+   update public.planner_changes set before_state=before_state||jsonb_build_object('trainingTemplateSelection',before_selection),
+    after_state=after_state||jsonb_build_object('trainingTemplateSelection',jsonb_build_object('occurrenceId',p_request->>'occurrenceId','overridden',true,'templateId',template))
+    where id=(result->>'changeId')::uuid and user_id=owner;
+  end if;
+ end if;
+ update public.planner_command_receipts set request=p_request where user_id=owner and operation_id=operation;
+ return result;
+exception when invalid_text_representation or check_violation then return jsonb_build_object('status','invalid');
 end $$;

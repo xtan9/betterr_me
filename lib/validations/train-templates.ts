@@ -158,8 +158,7 @@ export function templateReceiptMatchesRequest(receipt: TemplateReceipt, request:
   if (command.kind === 'create') return content.name === command.name && content.notes === command.notes && content.archivedAt === null
     && Array.isArray(command.entries) && content.entries.length === command.entries.length && content.entries.every((entry, i) => entryMatches(entry, (command.entries as Record<string, unknown>[])[i]));
   if (command.kind === 'save-workout-as-template') return content.name === command.name && content.archivedAt === null;
-  if (command.kind === 'delete') return true; // The receipt retains the final source snapshot.
-  if (command.kind === 'archive') return content.archivedAt !== null;
+  if (command.kind === 'delete' || command.kind === 'archive') return content.archivedAt !== null;
   if (command.kind === 'restore') return content.archivedAt === null;
   // Edits can intentionally apply several changes to the same field. Their
   // final content is server-owned; revision/identity still fence acknowledgement.

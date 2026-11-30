@@ -75,6 +75,8 @@ begin
    or exists(select from jsonb_array_elements(public.read_train_templates(null,null)->'templates') t where t->'template'->>'id'=request->'command'->>'templateId')
    then raise exception 'Deleted template is still available'; end if;
  if public.start_train_template_workout(auth.uid(),'64190000-0000-4000-8000-000000000002')->>'status' is distinct from 'not_found' then raise exception 'Deleted template can still start'; end if;
+ if public.planner_routine_command(jsonb_build_object('operation','create','activityKind','training','operationId',gen_random_uuid(),'trainingTemplateId',request->'command'->>'templateId'))->>'status' is distinct from 'not-found'
+   then raise exception 'Stale picker attached a deleted template'; end if;
  request:=jsonb_set(jsonb_set(request,'{operationId}',to_jsonb(gen_random_uuid())),'{command,kind}','"restore"');
  if public.execute_train_template_command(request)->>'status' is distinct from 'not_found' then raise exception 'Deleted template can still be restored'; end if;
  readback:=public.read_train_templates('64190000-0000-4000-8000-000000000011',null);
