@@ -68,6 +68,17 @@ begin
  readback:=public.read_train_templates('64190000-0000-4000-8000-000000000002',null);
  if readback->'template' is distinct from first_result->'receipt'->'template' then raise exception 'Saved content differs from readback'; end if;
  if readback->'startability'->'ready' is distinct from 'true'::jsonb then raise exception 'Empty session was not startable'; end if;
+ request:=jsonb_build_object('protocolVersion',1,'operationId',gen_random_uuid(),'command',jsonb_build_object('kind','delete','templateId',request->>'operationId','expectedVersion',readback->'template'->>'version'));
+ first_result:=public.execute_train_template_command(request);
+ if first_result->>'status' is distinct from 'accepted' or public.execute_train_template_command(request) is distinct from first_result then raise exception 'Delete must return a repeatable receipt: %',first_result; end if;
+ if public.read_train_templates('64190000-0000-4000-8000-000000000002',null)->>'status' is distinct from 'not_found'
+   or exists(select from jsonb_array_elements(public.read_train_templates(null,null)->'templates') t where t->'template'->>'id'=request->'command'->>'templateId')
+   then raise exception 'Deleted template is still available'; end if;
+ if public.start_train_template_workout(auth.uid(),'64190000-0000-4000-8000-000000000002')->>'status' is distinct from 'not_found' then raise exception 'Deleted template can still start'; end if;
+ if public.planner_routine_command(jsonb_build_object('operation','create','activityKind','training','operationId',gen_random_uuid(),'trainingTemplateId',request->'command'->>'templateId'))->>'status' is distinct from 'not-found'
+   then raise exception 'Stale picker attached a deleted template'; end if;
+ request:=jsonb_set(jsonb_set(request,'{operationId}',to_jsonb(gen_random_uuid())),'{command,kind}','"restore"');
+ if public.execute_train_template_command(request)->>'status' is distinct from 'not_found' then raise exception 'Deleted template can still be restored'; end if;
  readback:=public.read_train_templates('64190000-0000-4000-8000-000000000011',null);
  if readback->'template'->'entries'->0->>'id'<>'64190000-0000-4000-8000-000000000013' or readback->'template'->'entries'->0->'targets' is distinct from '{"kind":"legacy-unresolved"}'::jsonb then raise exception 'Unknown count/order was invented'; end if;
  if readback->'template'->'entries'->1->'targets'->'items'->0->'measurements' is distinct from '{"weightKg":"0.123","reps":"0","durationSeconds":"0","distanceMeters":"12.34"}'::jsonb
@@ -76,7 +87,7 @@ begin
  if readback->'definitions'->0->>'kind'<>'unkeyed-preset' or readback->'definitions'->0->>'exerciseId'<>'64190000-0000-4000-8000-000000000010' then raise exception 'Real unkeyed identity unavailable'; end if;
  if readback->'startability'->'ready' is distinct from 'false'::jsonb then raise exception 'Unsupported/unresolved legacy source advertised startable'; end if;
  perform set_config('request.jwt.claims','{"sub":"64190000-0000-4000-8000-000000000003","role":"authenticated"}',true);
- if public.read_train_templates('64190000-0000-4000-8000-000000000002',null) is distinct from '{"status":"not_found"}'::jsonb then raise exception 'Foreign template leaked'; end if;
+ if public.read_train_templates('64190000-0000-4000-8000-000000000011',null) is distinct from '{"status":"not_found"}'::jsonb then raise exception 'Foreign template leaked'; end if;
 end $$;
 select set_config('request.jwt.claims','{"sub":"64190000-0000-4000-8000-000000000001","role":"authenticated"}',true);
 do $$
@@ -195,6 +206,14 @@ set local role authenticated;
 do $$ declare result jsonb; begin
  result:=public.execute_train_template_command('{"protocolVersion":1,"operationId":"64190000-0000-4000-8000-000000000064","command":{"kind":"save-workout-as-template","workoutId":"64190000-0000-4000-8000-000000000041","name":"Changed recording meaning"}}');
  if result->>'status' is distinct from 'invalid_template' then raise exception 'Conversion silently reinterpreted captured meaning: %',result; end if;
+end $$;
+do $$
+declare source_id uuid:='64190000-0000-4000-8000-000000000045'; previous jsonb; result jsonb;
+begin
+ select recorded_completion into strict previous from public.workouts where id='64190000-0000-4000-8000-000000000041';
+ result:=public.execute_train_template_command(jsonb_build_object('protocolVersion',1,'operationId',gen_random_uuid(),'command',jsonb_build_object('kind','delete','templateId',source_id,'expectedVersion',public.read_train_templates(source_id,null)->'template'->>'version')));
+ if result->>'status' is distinct from 'accepted' or not exists(select from public.workouts where id='64190000-0000-4000-8000-000000000041' and routine_id=source_id and recorded_completion=previous)
+   then raise exception 'Deleting source template lost captured workout'; end if;
 end $$;
 reset role;
 delete from auth.users where id='64190000-0000-4000-8000-000000000001';
