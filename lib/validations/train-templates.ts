@@ -59,7 +59,7 @@ export const templateCapabilitiesSchema = z.object({ protocolVersion: z.literal(
   templates: z.object({ contractVersion: z.literal(1), ready: z.boolean() }).strict(),
 }).strict();
 export const templateCommandEnvelopeSchema = exerciseCommandEnvelopeSchema;
-const operation = z.enum(['create', 'edit', 'archive', 'restore', 'save-workout-as-template']);
+const operation = z.enum(['create', 'edit', 'archive', 'restore', 'delete', 'save-workout-as-template']);
 const evidence = { operationId: id, operation, ownerId: id, templateId: id };
 export const templateReceiptSchema = z.object({ ...evidence, acceptedAt: instant, template: templateSchema }).strict()
   .refine(value => value.template.id === value.templateId && value.template.ownerId === value.ownerId);
@@ -158,6 +158,7 @@ export function templateReceiptMatchesRequest(receipt: TemplateReceipt, request:
   if (command.kind === 'create') return content.name === command.name && content.notes === command.notes && content.archivedAt === null
     && Array.isArray(command.entries) && content.entries.length === command.entries.length && content.entries.every((entry, i) => entryMatches(entry, (command.entries as Record<string, unknown>[])[i]));
   if (command.kind === 'save-workout-as-template') return content.name === command.name && content.archivedAt === null;
+  if (command.kind === 'delete') return true; // The receipt retains the final source snapshot.
   if (command.kind === 'archive') return content.archivedAt !== null;
   if (command.kind === 'restore') return content.archivedAt === null;
   // Edits can intentionally apply several changes to the same field. Their
