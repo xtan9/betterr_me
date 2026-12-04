@@ -62,7 +62,7 @@ function PriorResultsSession({ read, weightUnit, disabled, onUse }: PickerProps)
           <h3>{typeof group.definition.name === 'string' ? group.definition.name : locale.startsWith('zh') ? group.definition.name.zh : group.definition.name.en}</h3>
           <p>{t('occurrence', { value: index + 1 })}</p>
           {group.sets.map(set => <div key={set.setId} className="space-y-1 border-t pt-2">
-            <p>{t(set.performed.kind === 'warmup' ? 'warmup' : 'working')}</p>
+            <p>{t(set.performed.kind)}</p>
             <p>{measurement(set.performed)}</p>
             <Button type="button" variant="outline" disabled={busy || disabled} onClick={() => void use(set.performed)}>{t('use')}</Button>
           </div>)}

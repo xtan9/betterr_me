@@ -1,3 +1,4 @@
+import { recordedSetKindSchema } from './workout-set-kind';
 import { z } from 'zod';
 import { loadDefinition, presetWorkoutDefinitionSchema as definition, v3Definition, recordedExerciseDefinitionSchema } from './workout-definition';
 import { templateOriginSchema } from './train-templates';
@@ -5,7 +6,7 @@ import { templateOriginSchema } from './train-templates';
 const uuid = z.string().uuid();
 const finiteLoad = z.number().finite().min(0);
 const reps = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
-const kind = z.enum(['working', 'warmup']);
+const kind = recordedSetKindSchema;
 const performed = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('weight_reps'), weightKg: finiteLoad, reps, kind }).strict(),
   z.object({ mode: z.literal('bodyweight_reps'), reps, kind }).strict(),

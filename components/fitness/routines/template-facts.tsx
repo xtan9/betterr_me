@@ -18,7 +18,7 @@ export function TemplateFacts({ template, definitions }: { template: TemplateDra
       {entry.targets.kind === "legacy-unresolved" ? <><p>{t("unresolved")}</p><p>{t("originalCount")}: {entry.legacySource?.targetSets ?? t("unknown")}</p>
         {entry.legacySource && <dl>{Object.entries(entry.legacySource.measurements).map(([field, value]) => <div key={field}><dt>{t(labels[field as keyof typeof fields])}</dt><dd>{value ?? t("blank")}</dd></div>)}</dl>}</>
         : <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className="text-left">{t("targets")}</th>{Object.values(labels).map(field => <th className="p-2 text-left" key={field}>{t(field)}</th>)}</tr></thead>
-          <tbody>{entry.targets.items.map((target, i) => <tr key={target.id}><th className="text-left">{i + 1} · {t(target.kind === "warmup" ? "warmup" : "working")}</th>
+          <tbody>{entry.targets.items.map((target, i) => <tr key={target.id}><th className="text-left">{i + 1} · {t(target.kind)}</th>
             {Object.keys(fields).map(field => <td className="p-2 break-all" key={field}>{target.measurements[field as keyof typeof fields] ?? t("blank")}</td>)}</tr>)}</tbody></table></div>}
     </section>;
   })}</div>;

@@ -1,3 +1,4 @@
+import { recordedSetKindSchema } from './workout-set-kind';
 import { z } from 'zod';
 import { explicitInstant, recordedWorkoutSchema, recordedDay } from './workout-recording';
 export const historyId = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
@@ -18,7 +19,7 @@ export const historyRecordSchema = z.object({ id: historyId, ownerId: historyId,
   && (row.current?.kind !== 'legacy' || row.current.record.workout.id === row.id && row.current.record.workout.user_id === row.ownerId));
 const whole = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const duration = z.discriminatedUnion('kind', [z.object({ kind: z.literal('keep') }).strict(), z.object({ kind: z.literal('unknown') }).strict(), z.object({ kind: z.literal('set'), seconds: whole }).strict()]);
-const changes = z.object({ weightKg: z.number().finite().min(0).optional(), reps: whole.min(1).optional(), durationSeconds: whole.min(1).max(86400).optional(), kind: z.enum(['working','warmup']).optional() }).strict().refine(value => Object.keys(value).length > 0);
+const changes = z.object({ weightKg: z.number().finite().min(0).optional(), reps: whole.min(1).optional(), durationSeconds: whole.min(1).max(86400).optional(), kind: recordedSetKindSchema.optional() }).strict().refine(value => Object.keys(value).length > 0);
 export const historyPatchSchema = z.object({
   sets: z.array(z.object({ entryId: historyId, setId: historyId, changes }).strict()).min(1).refine(values => new Set(values.map(value => value.setId)).size === values.length).optional(),
   time: z.union([

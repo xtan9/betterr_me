@@ -1,5 +1,6 @@
 "use client";
 
+import { recordedSetKindSchema } from "@/lib/validations/workout-set-kind";
 import { useLocale, useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -47,7 +48,7 @@ export function TemplateEntryEditor({ entry, definition, index, count, update, r
       <Button type="button" onClick={() => update({ ...entry, targets: { kind: "sets", items: [blankTemplateTarget(), blankTemplateTarget(), blankTemplateTarget()] } })}>{tt("resolveTargets")}</Button></div>
       : <>{entry.targets.items.map((target, targetIndex) => <fieldset key={target.id} className="space-y-2 rounded border p-3"><legend className="px-1">{tt("targets")} {targetIndex + 1}</legend>
         <label className="block">{tt("targets")}<select className="block w-full border rounded-md p-2 bg-background" value={target.kind} onChange={event => changeTarget({ ...target, kind: event.target.value as TemplateTarget["kind"] })}>
-          <option value="working">{tt("working")}</option><option value="warmup">{tt("warmup")}</option></select></label>
+          {recordedSetKindSchema.options.map(kind => <option key={kind} value={kind}>{tt(kind)}</option>)}</select></label>
         <div className="grid gap-2 sm:grid-cols-2">
           {fields?.showWeight && <TargetLoad target={target} mode={mode} disabled={disabled} change={weightKg => changeTarget({ ...target, measurements: { ...target.measurements, weightKg } })} />}
           {([['reps', 'repetitions', fields?.showReps], ['durationSeconds', 'duration', fields?.showDuration], ['distanceMeters', 'distance', fields?.showDistance]] as const).filter(([, , shown]) => shown).map(([field, label]) =>
