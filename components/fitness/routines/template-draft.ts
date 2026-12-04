@@ -1,3 +1,4 @@
+import { recordedSetKindSchema } from "@/lib/validations/recorded-set-kind";
 import { exactTemplateNumber, templateEntrySchema, templateTargetSchema, templateSchema, type Template, type TemplateDefinition } from "@/lib/validations/train-templates";
 
 export type TemplateDraft = Pick<Template, "name" | "notes" | "entries">;
@@ -125,8 +126,9 @@ export function reviewedTemplateDraft(command: Record<string, unknown>, current?
       if (change.kind === "remove-target") { entry.targets.items = entry.targets.items.filter(row => row !== target); continue; }
       if (change.kind !== "patch-target" || !object(change.patch) || Object.keys(change.patch).some(key => !["kind", "measurements"].includes(key))) return null;
       if (change.patch.kind !== undefined) {
-        if (change.patch.kind !== "working" && change.patch.kind !== "warmup") return null;
-        target.kind = change.patch.kind;
+        const parsedKind = recordedSetKindSchema.safeParse(change.patch.kind);
+        if (!parsedKind.success) return null;
+        target.kind = parsedKind.data;
       }
       if (change.patch.measurements !== undefined) {
         if (!object(change.patch.measurements)) return null;
