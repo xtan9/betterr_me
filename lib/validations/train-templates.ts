@@ -1,4 +1,4 @@
-import { recordedSetKindSchema } from './recorded-set-kind';
+import { recordedSetKindSchema } from './workout-set-kind';
 import { z } from 'zod';
 import { customExerciseSchema, exerciseCommandEnvelopeSchema, exerciseIdSchema as id, exerciseVersionSchema as version } from './train-exercises';
 import { EQUIPMENT, EXERCISE_TYPES } from '@/lib/constants/enums';

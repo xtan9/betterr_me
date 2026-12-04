@@ -1,6 +1,6 @@
 "use client";
 
-import { recordedSetKindSchema } from "@/lib/validations/recorded-set-kind";
+import { recordedSetKindSchema } from "@/lib/validations/workout-set-kind";
 import { useLocale, useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

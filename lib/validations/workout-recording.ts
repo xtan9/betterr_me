@@ -1,4 +1,4 @@
-import { recordedSetKindSchema } from './recorded-set-kind';
+import { recordedSetKindSchema } from './workout-set-kind';
 import { z } from 'zod';
 import { loadDefinition, presetWorkoutDefinitionSchema as definition, v3Definition, recordedExerciseDefinitionSchema } from './workout-definition';
 import { templateOriginSchema } from './train-templates';

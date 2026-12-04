@@ -1,4 +1,4 @@
-import { recordedSetKindSchema } from "@/lib/validations/recorded-set-kind";
+import { recordedSetKindSchema } from "@/lib/validations/workout-set-kind";
 import { exactTemplateNumber, templateEntrySchema, templateTargetSchema, templateSchema, type Template, type TemplateDefinition } from "@/lib/validations/train-templates";
 
 export type TemplateDraft = Pick<Template, "name" | "notes" | "entries">;

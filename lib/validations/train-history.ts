@@ -1,4 +1,4 @@
-import { recordedSetKindSchema } from './recorded-set-kind';
+import { recordedSetKindSchema } from './workout-set-kind';
 import { z } from 'zod';
 import { explicitInstant, recordedWorkoutSchema, recordedDay } from './workout-recording';
 export const historyId = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
