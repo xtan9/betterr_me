@@ -1,3 +1,4 @@
+import { recordedSetKindSchema } from './recorded-set-kind';
 import { z } from 'zod';
 import { customExerciseSchema, exerciseCommandEnvelopeSchema, exerciseIdSchema as id, exerciseVersionSchema as version } from './train-exercises';
 import { EQUIPMENT, EXERCISE_TYPES } from '@/lib/constants/enums';
@@ -9,7 +10,7 @@ export const rawTemplateMeasurementsSchema = z.object({
   durationSeconds: z.string().nullable(), distanceMeters: z.string().nullable(),
 }).strict();
 export const templateTargetSchema = z.object({
-  id, kind: z.enum(['working', 'warmup']), measurements: rawTemplateMeasurementsSchema,
+  id, kind: recordedSetKindSchema, measurements: rawTemplateMeasurementsSchema,
 }).strict();
 export const templateEntrySchema = z.object({
   id, exerciseId: id, notes: z.string().nullable(), restSeconds: z.number().nullable(),

@@ -4,7 +4,7 @@ select public.sql_fixture_create_auth_user('64160000-0000-4000-8000-000000000001
 select set_config('request.jwt.claims','{"sub":"64160000-0000-4000-8000-000000000001","role":"authenticated"}',true);
 set local role authenticated;
 do $$
-declare document jsonb := '{"version":2,"id":"64160000-0000-4000-8000-000000000010","ownerId":"64160000-0000-4000-8000-000000000001","sourceId":"64160000-0000-4000-8000-000000000020","startedAt":"2026-10-25T10:00:00.000Z","completedAt":"2026-10-25T10:01:30.000Z","durationSeconds":90,"timezone":"America/Los_Angeles","workoutDay":"2026-10-25","planId":"opaque:kept-only-as-provenance","exercises":[{"id":"64160000-0000-4000-8000-000000000030","definition":{"catalogKey":"strength.push-up.v1","name":{"en":"Captured Push-up","zh":"已记录俯卧撑"},"equipment":"bodyweight","mode":"bodyweight_reps","convention":"bodyweight-repetitions"},"sets":[{"id":"64160000-0000-4000-8000-000000000040","performed":{"mode":"bodyweight_reps","reps":9007199254740991,"kind":"warmup"}}]}]}';
+declare document jsonb := '{"version":2,"id":"64160000-0000-4000-8000-000000000010","ownerId":"64160000-0000-4000-8000-000000000001","sourceId":"64160000-0000-4000-8000-000000000020","startedAt":"2026-10-25T10:00:00.000Z","completedAt":"2026-10-25T10:01:30.000Z","durationSeconds":90,"timezone":"America/Los_Angeles","workoutDay":"2026-10-25","planId":"opaque:kept-only-as-provenance","exercises":[{"id":"64160000-0000-4000-8000-000000000030","definition":{"catalogKey":"strength.push-up.v1","name":{"en":"Captured Push-up","zh":"已记录俯卧撑"},"equipment":"bodyweight","mode":"bodyweight_reps","convention":"bodyweight-repetitions"},"sets":[{"id":"64160000-0000-4000-8000-000000000040","performed":{"mode":"bodyweight_reps","reps":9007199254740991,"kind":"warmup"}},{"id":"64160000-0000-4000-8000-000000000041","performed":{"mode":"bodyweight_reps","reps":8,"kind":"failure"}},{"id":"64160000-0000-4000-8000-000000000042","performed":{"mode":"bodyweight_reps","reps":6,"kind":"drop"}}]}]}';
  accepted jsonb; saved public.workouts;
 begin
  accepted:=public.upload_completed_workout((document->>'id')::uuid,document);
@@ -17,6 +17,10 @@ begin
  if not exists(select 1 from public.workout_sets where id='64160000-0000-4000-8000-000000000040'
    and weight_kg is null and reps=9007199254740991 and duration_seconds is null and distance_meters is null and rpe is null
    and set_type='warmup' and is_completed) then raise exception 'Bodyweight facts or irrelevant unknowns changed'; end if;
+ if (select array_agg(s.set_type order by s.set_number) from public.workout_sets s
+     where s.workout_exercise_id=(document#>>'{exercises,0,id}')::uuid) is distinct from array['warmup','failure','drop'] then
+   raise exception 'Projected set types differ from the recorded snapshot';
+ end if;
  if public.upload_completed_workout(saved.id,document) is distinct from accepted then raise exception 'V2 retry changed the first receipt'; end if;
 end $$;
 set constraints all deferred;
