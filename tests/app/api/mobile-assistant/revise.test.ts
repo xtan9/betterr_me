@@ -18,6 +18,12 @@ beforeEach(()=>{
  mocks.external.mockReset().mockResolvedValue([]);mocks.rpc.mockResolvedValue({data:{status:'complete',response},error:null});
 });
 
+it('keeps a pending project-linked task out of new revisions',async()=>{
+ mocks.single.mockResolvedValue({data:{body:{items:[{kind:'task-create',projectId:sourceId,changes:{title:'Legacy'}}]},state:'pending',version,proposal_type:'capture'}});
+ expect((await POST(request())).status).toBe(409);
+ expect(mocks.rpc).not.toHaveBeenCalled();
+});
+
 it('revises one exact pending task without running a model or creating the task',async()=>{
  const result=await POST(request());expect(result.status).toBe(200);expect(await result.json()).toEqual(response);
  expect(mocks.rpc).toHaveBeenCalledTimes(1);expect(mocks.rpc).toHaveBeenCalledWith('planner_ai_revise_capture',{p_request:revision});

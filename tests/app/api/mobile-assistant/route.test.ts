@@ -100,9 +100,10 @@ it('preserves proposed task items when adding Google citations to the saved repl
  expect(body.proposal.body.items).toHaveLength(1);expect(body.proposal.body.items[0]).toMatchObject({kind:'task-create',changes:{title:'Bring the report'}});
 });
 
-it.each(['pending','accepted'])('uses the current %s capture state when continuing a conversation',async(state)=>{
+it.each(['pending','accepted','retired'])('uses the current %s capture state when continuing a conversation',async(scenario)=>{
+ const state=scenario==='retired'?'pending':scenario;
  const original=mocks.from.getMockImplementation()!;
- const items=[{id:'a',kind:'task-create',changes:{title:'Tea',due_date:'2026-09-25',estimate_minutes:20}},{id:'b',kind:'task-create',changes:{title:'Books',due_date:null,estimate_minutes:10}}];
+ const items=scenario==='retired'?[{id:'p',kind:'project-create',changes:{name:'Hidden previous project'}}]:[{id:'a',kind:'task-create',changes:{title:'Tea',due_date:'2026-09-25',estimate_minutes:20}},{id:'b',kind:'task-create',changes:{title:'Books',due_date:null,estimate_minutes:10}}];
  const filters:unknown[][]=[];
  mocks.from.mockImplementation((table:string)=>{
   if(table==='planner_ai_proposals'){
@@ -114,7 +115,10 @@ it.each(['pending','accepted'])('uses the current %s capture state when continui
  });
  const conversationId='61300000-0000-0000-0000-000000000005';
  expect((await POST(request({conversationId,messages:[{role:'user',content:'Change only Tea to Coffee; keep the other details.'}]}))).status).toBe(200);
- expect(mocks.generate.mock.calls[0][0].system).toContain(JSON.stringify(items));
+ if(scenario==='retired'){
+  expect(mocks.generate.mock.calls[0][0].system).not.toContain('Hidden previous project');
+  expect(mocks.generate.mock.calls[0][0].system).not.toContain('When the user revises this preview');
+ }else expect(mocks.generate.mock.calls[0][0].system).toContain(JSON.stringify(items));
  expect(filters).toContainEqual(['user_id',owner]);expect(filters).toContainEqual(['conversation_id',conversationId]);
  if(state==='pending')expect(mocks.rpc.mock.calls.find(([name])=>name==='assistant_finish_turn')?.[1].p_output.supersedeCapture).toEqual({proposalId:'old',version:'old-version'});
  else{
