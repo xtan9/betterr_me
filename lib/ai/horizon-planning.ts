@@ -57,7 +57,7 @@ export function buildHorizonPreview(value:unknown,input:HorizonPlanningInput,con
    if(start<wallInstant(input.horizon.startDate,'00:00',input.horizon.timezone)||end>wallInstant(addLocalDays(input.horizon.endDate,1),'00:00',input.horizon.timezone))throw new Error('Target outside horizon');
   }
  }
- base.capture=buildCapturePreview(output.capture,{timezone:input.horizon.timezone,tasks:context.tasks,projects:[]});
+ base.capture=buildCapturePreview(output.capture,{timezone:input.horizon.timezone,tasks:context.tasks});
  if(base.capture.items.some(item=>!['task-create','task-edit'].includes(item.kind)||item.kind==='task-edit'&&context.tasks.find(task=>task.id===item.targetId)?.recurring_series_id))throw new Error('Unsupported horizon capture');
  for(const date of days){
   const actions=output.events.filter(event=>event.date===date);
