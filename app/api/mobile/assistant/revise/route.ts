@@ -1,3 +1,4 @@
+import {hasRetiredCaptureItem} from '@/lib/ai/assistant-capture-context';
 import {z} from 'zod';
 import {authenticateNativeRequest} from '@/lib/auth/native-request';
 import {googleDayRange} from '@/lib/google/planning';
@@ -34,6 +35,7 @@ export async function POST(request:Request){
   if(data?.state==='pending'&&data.version===revision.expectedVersion){
    const parsed=captureBody.safeParse(data.body);
    if(data.proposal_type!=='capture'||!parsed.success)return reply({error:'invalid'},400);
+   if(hasRetiredCaptureItem(parsed.data.items))return reply({error:'conflict'},409);
    const item=parsed.data.items[0];
    let schedule;
    if(item.kind==='training-create'){

@@ -1,7 +1,7 @@
 import {z} from 'zod';
 import {authenticateNativeRequest} from '@/lib/auth/native-request';
 import {hasTrainingCapture} from '@/lib/ai/training-capture';
-import {latestCaptureTurn} from '@/lib/ai/assistant-capture-context';
+import {hasRetiredCaptureItem,latestCaptureTurn} from '@/lib/ai/assistant-capture-context';
 const headers={'Cache-Control':'no-store','Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Allow-Methods':'GET, OPTIONS'};
 const respond=(body:unknown,status=200)=>Response.json(body,{status,headers});
 export function OPTIONS(){return new Response(null,{status:204,headers});}
@@ -23,8 +23,11 @@ export async function GET(request:Request){
   if(messages.error)return respond({error:'unavailable'},503);
   const page=(messages.data??[]).slice(0,40).reverse();
   const captureIds=page.filter(message=>message.role==='assistant'&&message.request_id).map(message=>message.request_id);
-  const accepted=captureIds.length?await client.from('planner_ai_proposals').select('id,user_id,version,state,body,expires_at,outcome').eq('user_id',userId).eq('state','accepted').in('id',captureIds):{data:[],error:null};
-  if(accepted.error)return respond({error:'unavailable'},503);
+  const resolved=captureIds.length?await client.from('planner_ai_proposals').select('id,user_id,version,state,body,expires_at,outcome').eq('user_id',userId).in('state',['accepted','rejected']).in('id',captureIds):{data:[],error:null};
+  if(resolved.error)return respond({error:'unavailable'},503);
+  const receipts=resolved.data??[];
+  const dismissed=new Set(receipts.filter(row=>row.state==='rejected'&&hasRetiredCaptureItem(row.body?.items)).map(row=>row.id));
+  const visible=page.filter(message=>message.role!=='assistant'||!dismissed.has(message.request_id));
   // Ordinary conversation does not resurrect a previous planning workflow.
   const workflow=await client.from('assistant_turns').select('response').eq('user_id',userId).eq('conversation_id',conversation.data.id).or('response->>intent.in.(capture,planning),response->planning->>sessionId.not.is.null').order('created_at',{ascending:false}).limit(1).maybeSingle();
   if(workflow.error)return respond({error:'unavailable'},503);
@@ -42,6 +45,6 @@ export async function GET(request:Request){
   const current=session.data,planning=current&&['discovering','ready','drafted'].includes(current.status)?{sessionId:current.id,version:current.version,status:current.status,horizon:current.start_date?{startDate:current.start_date,endDate:current.end_date,timezone:current.timezone}:null,missing:Object.entries(current.readiness??{}).filter(([,state])=>state==='missing'||state==='partial').map(([key])=>key),assumptions:current.assumptions}:undefined;
   // Ownership remains useful after acceptance/cancellation: clients may still
   // have an undo or uncertain command for this session in their local cache.
-  return respond({conversationId:conversation.data.id,messages:page.map(({role,content,request_id})=>({role,content,...(request_id?{requestId:request_id}:{})})),before:(messages.data?.length??0)>40?page[0].sequence:null,ui:turn.data?.response?.ui,planning,planningSessionId:current?.id??null,cancelledPlanningSessionId:current?.status==='cancelled'?current.id:undefined,proposal:parsed.data.supportsTrainingPlans||!hasTrainingCapture(proposal?.data)?proposal?.data??null:null,acceptedProposals:(accepted.data??[]).filter(value=>parsed.data.supportsTrainingPlans||!hasTrainingCapture(value)),activeWorkflow:workflow.data?.response?.planning?'planning':workflow.data?.response?.intent});
+  return respond({conversationId:conversation.data.id,messages:visible.map(({role,content,request_id})=>({role,content,...(request_id?{requestId:request_id}:{})})),before:(messages.data?.length??0)>40?page[0].sequence:null,ui:turn.data?.response?.ui,planning,planningSessionId:current?.id??null,cancelledPlanningSessionId:current?.status==='cancelled'?current.id:undefined,proposal:parsed.data.supportsTrainingPlans||!hasTrainingCapture(proposal?.data)?proposal?.data??null:null,acceptedProposals:receipts.filter(value=>value.state==='accepted'&&(parsed.data.supportsTrainingPlans||!hasTrainingCapture(value))),activeWorkflow:workflow.data?.response?.planning?'planning':workflow.data?.response?.intent});
  }catch{return respond({error:'unavailable'},503);}
 }

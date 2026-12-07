@@ -11,7 +11,7 @@ import {assistantOutput,assistantInstructions,buildAssistantTurn,selectMemories,
 import {nextActionFacts} from '@/lib/ai/next-action';
 import {emptyTaskChoices} from '@/lib/ai/assistant-orchestrator';
 import {safeAiFailure} from '@/lib/ai/safe-failure';
-import {latestCaptureTurn} from '@/lib/ai/assistant-capture-context';
+import {hasRetiredCaptureItem,latestCaptureTurn} from '@/lib/ai/assistant-capture-context';
 import {log} from '@/lib/logger';
 import { googleAssistantStatus, googleAssistantInstructions, googleReadRequest, readForAssistant } from '@/lib/google/assistant';
 import { googleDayRange } from '@/lib/google/planning';
@@ -72,14 +72,13 @@ export async function POST(request:Request){
   const intentSchema=declinedReview||emptyTaskChoice?assistantOutput.extend({intent:z.literal('conversation'),followUp:z.null(),planning:z.null(),cancelPlanning:z.literal(false).optional(),nextActionWindow:z.null(),actions:assistantOutput.shape.actions.max(0),message:z.string().trim().min(1).max(160)}):continuingAdvice?assistantOutput.extend({intent:z.literal('conversation'),planning:z.null(),nextActionWindow:z.null(),actions:assistantOutput.shape.actions.max(0)}):assistantOutput;
   const generationSchema=(requestedLocale?intentSchema.extend({replyLocale:z.literal(requestedLocale)}):intentSchema).extend({googleRead:googleReadRequest});
   const googleStatus = await googleAssistantStatus(userId);
-  const [tasks,projects,profile,trainingContext]=await Promise.all([
-   client.from('tasks').select('id,title,version,estimate_minutes,due_date,project_id').eq('user_id',userId).eq('is_completed',false).is('archived_at',null).order('id').limit(200),
-   client.from('projects').select('id,name,version').eq('user_id',userId).eq('status','active').is('completed_at',null).order('id').limit(200),
+  const [tasks,profile,trainingContext]=await Promise.all([
+   client.from('tasks').select('id,title,version,estimate_minutes,due_date').eq('user_id',userId).eq('is_completed',false).is('archived_at',null).order('id').limit(200),
    client.from('profiles').select('timezone').eq('id',userId).single(),
    input.supportsTrainingPlans?trainingTemplateContext(client,userId):Promise.resolve({}),
   ]);
-  if(tasks.error||projects.error||profile.error)return respond({error:'unavailable'},503);
-  const context:CaptureContext={tasks:tasks.data??[],projects:projects.data??[],timezone:input.deviceTimezone??(referenceTimezone.success?referenceTimezone.data:profile.data?.timezone||'UTC'),referenceAt,supportsTimedTasks:input.supportsTimedTasks,supportsTrainingPlans:input.supportsTrainingPlans,...trainingContext,pastTimeConfirmed:confirmsPastTaskTime(begun.data.messages)};
+  if(tasks.error||profile.error)return respond({error:'unavailable'},503);
+  const context:CaptureContext={tasks:tasks.data??[],timezone:input.deviceTimezone??(referenceTimezone.success?referenceTimezone.data:profile.data?.timezone||'UTC'),referenceAt,supportsTimedTasks:input.supportsTimedTasks,supportsTrainingPlans:input.supportsTrainingPlans,...trainingContext,pastTimeConfirmed:confirmsPastTaskTime(begun.data.messages)};
   const [memories,session]=await Promise.all([
    client.from('user_memories').select('id,kind,key,content,confidence,temporality,updated_at,effective_from,effective_until').eq('user_id',userId).eq('status','active').or(`effective_until.is.null,effective_until.gt.${new Date().toISOString()}`).order('temporality',{ascending:false}).order('updated_at',{ascending:false}).limit(200),
    client.from('planning_sessions').select('*').eq('user_id',userId).eq('conversation_id',conversationId).maybeSingle(),
@@ -103,9 +102,12 @@ export async function POST(request:Request){
    if(continuingAdvice)options.system+='\nThis next-step suggestion continues the preceding ordinary advice. Return conversation with one gentle, untimed step based on that advice. Do not ask for available time or choose a task from the queue.';
    if(declinedReview)options.system+='\nThe user declined the day-review offer. Acknowledge in one short sentence, without a new question, checklist or suggestion. Return followUp=null; do not start planning.';
    if(emptyTaskChoice)options.system+=emptyTaskChoice.id==='rest'?'\nThe user chose rest after an empty task recommendation. Acknowledge briefly without another offer, question or checklist. Return ordinary conversation, followUp=null, no actions or planning.':'\nThe user chose one small action after an empty task recommendation. Suggest one gentle, untimed action respecting their existing constraints. Do not search the queue again, ask for availability, or offer planning. Return ordinary conversation, followUp=null and no actions.';
-   if(previousCapture?.length){
+   // Old proposals can still be dismissed or superseded by their original identity.
+   if(hasRetiredCaptureItem(previousCapture)){
+    options.system+='\nThe prior preview is unavailable. Treat its action details as historical. Respond to the current request using supported actions and the current task context.';
+   }else if(previousCapture?.length){
     options.system+=`\nPrevious capture items: ${JSON.stringify(previousCapture)}. Current verified proposal state: ${sourceCapture.data?.state??'unknown'}. Never treat a proposal item ID as a saved task ID.`;
-    if(sourceCapture.data?.state==='accepted')options.system+='\nThese changes were already accepted and saved. Earlier preview/unsaved wording in the conversation is historical. Do not ask the user to accept or preview them again, or recreate them. Use current owner task/project context if the user requests another edit.';
+    if(sourceCapture.data?.state==='accepted')options.system+='\nThese changes were already accepted and saved. Earlier preview/unsaved wording in the conversation is historical. Do not ask the user to accept or preview them again, or recreate them. Use current owner task context if the user requests another edit.';
     else if(sourceCapture.data?.state==='pending')options.system+='\nWhen the user revises this preview, retain its other items and unchanged details in the replacement proposal. These proposed changes have not been saved.';
    }
    if(requestedLocale)options.system+=`\nReply in ${requestedLocale==='zh'?'Simplified Chinese':'English'}. This is the latest explicit language choice in the stored conversation and takes precedence over the interface or a translated quick suggestion. Set replyLocale accordingly.`;

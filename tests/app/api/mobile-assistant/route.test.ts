@@ -100,9 +100,10 @@ it('preserves proposed task items when adding Google citations to the saved repl
  expect(body.proposal.body.items).toHaveLength(1);expect(body.proposal.body.items[0]).toMatchObject({kind:'task-create',changes:{title:'Bring the report'}});
 });
 
-it.each(['pending','accepted'])('uses the current %s capture state when continuing a conversation',async(state)=>{
+it.each(['pending','accepted','retired'])('uses the current %s capture state when continuing a conversation',async(scenario)=>{
+ const state=scenario==='retired'?'pending':scenario;
  const original=mocks.from.getMockImplementation()!;
- const items=[{id:'a',kind:'task-create',changes:{title:'Tea',due_date:'2026-09-25',estimate_minutes:20}},{id:'b',kind:'task-create',changes:{title:'Books',due_date:null,estimate_minutes:10}}];
+ const items=scenario==='retired'?[{id:'p',kind:'project-create',changes:{name:'Hidden previous project'}}]:[{id:'a',kind:'task-create',changes:{title:'Tea',due_date:'2026-09-25',estimate_minutes:20}},{id:'b',kind:'task-create',changes:{title:'Books',due_date:null,estimate_minutes:10}}];
  const filters:unknown[][]=[];
  mocks.from.mockImplementation((table:string)=>{
   if(table==='planner_ai_proposals'){
@@ -114,7 +115,10 @@ it.each(['pending','accepted'])('uses the current %s capture state when continui
  });
  const conversationId='61300000-0000-0000-0000-000000000005';
  expect((await POST(request({conversationId,messages:[{role:'user',content:'Change only Tea to Coffee; keep the other details.'}]}))).status).toBe(200);
- expect(mocks.generate.mock.calls[0][0].system).toContain(JSON.stringify(items));
+ if(scenario==='retired'){
+  expect(mocks.generate.mock.calls[0][0].system).not.toContain('Hidden previous project');
+  expect(mocks.generate.mock.calls[0][0].system).not.toContain('When the user revises this preview');
+ }else expect(mocks.generate.mock.calls[0][0].system).toContain(JSON.stringify(items));
  expect(filters).toContainEqual(['user_id',owner]);expect(filters).toContainEqual(['conversation_id',conversationId]);
  if(state==='pending')expect(mocks.rpc.mock.calls.find(([name])=>name==='assistant_finish_turn')?.[1].p_output.supersedeCapture).toEqual({proposalId:'old',version:'old-version'});
  else{
@@ -638,19 +642,29 @@ describe('native assistant authenticated proposal route',()=>{
 
 
 
-it('previews project, child, existing edits, and routine without applying commands',async()=>{
+it.each([
+ {kind:'project-create',key:'new',name:'Old project'},
+ {kind:'project-edit',targetId:'61300000-0000-0000-0000-000000000005',name:'Changed'},
+ {kind:'task-create',title:'Write',estimateMinutes:null,dueDate:null,projectKey:'new',projectId:null},
+])('refuses unsupported $kind output before storing a proposal',async action=>{
+ mocks.generate.mockResolvedValue({output:{intent:'capture',planning:null,memoryUpdates:[],nextActionWindow:null,message:'Preview',actions:[action]}});
+ const response=await POST(request());
+ expect(response.ok).toBe(false);
+ expect(mocks.rpc.mock.calls.some(([name])=>name==='assistant_finish_turn')).toBe(false);
+});
+it('previews standalone tasks, existing edits and routines without reading projects',async()=>{
  const task={id:'61300000-0000-0000-0000-000000000003',title:'Original',version:'61300000-0000-0000-0000-000000000004',estimate_minutes:20,due_date:null,project_id:null};
- const project={id:'61300000-0000-0000-0000-000000000005',name:'Original project',version:'61300000-0000-0000-0000-000000000006'};
- mocks.from.mockImplementation((table:string)=>{const data=table==='tasks'?[task]:table==='projects'?[project]:table==='profiles'?{timezone:'UTC'}:null;const query={select:()=>query,eq:()=>query,or:()=>query,is:()=>query,not:()=>query,order:()=>query,limit:()=>query,single:async()=>({data,error:null}),maybeSingle:async()=>({data,error:null}),then:(resolve:(value:unknown)=>unknown)=>Promise.resolve({data,error:null}).then(resolve)};return query;});
+ mocks.from.mockImplementation((table:string)=>{const data=table==='tasks'?[task]:table==='profiles'?{timezone:'UTC'}:null;const query={select:()=>query,eq:()=>query,or:()=>query,is:()=>query,not:()=>query,order:()=>query,limit:()=>query,single:async()=>({data,error:null}),maybeSingle:async()=>({data,error:null}),then:(resolve:(value:unknown)=>unknown)=>Promise.resolve({data,error:null}).then(resolve)};return query;});
  mocks.generate.mockResolvedValue({output:{intent: "capture", planning:null, memoryUpdates:[], nextActionWindow:null, message:'Review all changes',actions:[
-  {kind:'project-create',key:'house',name:'Household'},
-  {kind:'task-create',title:'Buy tea',estimateMinutes:15,dueDate:null,projectId:null,projectKey:'house'},
+  {kind:'task-create',title:'Buy tea',estimateMinutes:15,dueDate:null,projectId:null,projectKey:null},
   {kind:'task-edit',targetId:task.id,changes:{title:'Updated'}},
-  {kind:'project-edit',targetId:project.id,name:'Updated project'},
   {kind:'routine-create',title:'Morning walk',date:'2030-01-01',startTime:'08:00',endTime:'08:30',timezone:'UTC',protected:false,frequency:'weekly',daysOfWeek:[1,2,3,4,5]},
  ]}});
  const response=await POST(request());expect(response.status).toBe(200);const {items}= (await response.json()).proposal.body;
- expect(items[1].projectItemId).toBe(items[0].id);expect(items[2]).toMatchObject({targetId:task.id,expectedVersion:task.version,before:task,changes:{title:'Updated'}});expect(items[3]).toMatchObject({expectedVersion:project.version,before:project});expect(items[4].changes.rule).toEqual({frequency:'weekly',interval:1,days_of_week:[1,2,3,4,5]});
+ expect(items).toHaveLength(3);expect(items[0]).not.toHaveProperty('projectItemId');
+ expect(items[1]).toMatchObject({targetId:task.id,expectedVersion:task.version,changes:{title:'Updated'}});
+ expect(items[2].changes.rule).toEqual({frequency:'weekly',interval:1,days_of_week:[1,2,3,4,5]});
+ expect(mocks.from).not.toHaveBeenCalledWith('projects');
  expect(mocks.rpc.mock.calls.map(call=>call[0])).toEqual(['check_ai_chat_rate_limit','assistant_begin_turn','assistant_finish_turn']);
 });
 it('returns a clarification with no material changes and rejects invalid civil dates',async()=>{

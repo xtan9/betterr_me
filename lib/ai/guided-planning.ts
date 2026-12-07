@@ -13,9 +13,9 @@ export function buildSchedulePreview(value:unknown,input:z.infer<typeof planning
  const clarify=(questions:string[])=>({date:input.date,timezone:input.timezone,contextVersion:context.version,message:output.message,questions,assumptions:output.assumptions,freeTime:[],capture:{message:'',items:[]},events:[],priorities:null});
  if(output.questions.length)return clarify(output.questions);
  if(output.events.some(event=>event.category==='travel')&&input.travelMinutes===null)return clarify([input.locale==='zh'?'旅途需要多少分钟？':'How many minutes are needed for travel?']);
- const capture=buildCapturePreview(output.capture,{timezone:input.timezone,tasks:context.tasks,projects:[]});
+ const capture=buildCapturePreview(output.capture,{timezone:input.timezone,tasks:context.tasks});
  for(const item of capture.items){
-  if(item.kind.startsWith('project')||item.kind==='task-edit'&&context.tasks.find(task=>task.id===item.targetId)?.recurring_series_id)throw new Error('Unsupported capture');
+  if(item.kind==='task-edit'&&context.tasks.find(task=>task.id===item.targetId)?.recurring_series_id)throw new Error('Unsupported capture');
   if(item.kind==='routine-create'&&(item.changes.date!==input.date||item.changes.timezone!==input.timezone))throw new Error('Routine outside horizon');
  }
  const changed=new Set<string>();
