@@ -23,16 +23,30 @@ it.each(['capture','planning','clarification'])('returns owner-scoped receipts a
  const response=await GET(new Request(`https://betterr.me/api/mobile/assistant/history?conversationId=${conversation}`));
  expect(response.status).toBe(200);const body=await response.json();
  expect(body.acceptedProposals).toEqual(accepted);expect(body.activeWorkflow).toBe(intent==='capture'?'capture':'planning');
- expect(filters.planner_ai_proposals).toContainEqual(['state','accepted']);
+ expect(filters.planner_ai_proposals).toContainEqual(['state',['accepted','rejected']]);
  expect(filters.planner_ai_proposals).toContainEqual(['id',['capture']]);
  expect(filters.planner_ai_proposals).toContainEqual(['user_id',owner]);
  expect(filters.assistant_turns).toContainEqual(['conversation_id',conversation]);
  expect(queries.find(query=>query.table==='planner_ai_proposals')?.calls).toEqual([
-  ['select','id,user_id,version,state,body,expires_at,outcome'],['eq','user_id',owner],['eq','state','accepted'],['in','id',['capture']],
+  ['select','id,user_id,version,state,body,expires_at,outcome'],['eq','user_id',owner],['in','state',['accepted','rejected']],['in','id',['capture']],
  ]);
  expect(queries.find(query=>query.table==='assistant_turns')?.calls).toEqual([
   ['select','response'],['eq','user_id',owner],['eq','conversation_id',conversation],['or','response->>intent.in.(capture,planning),response->planning->>sessionId.not.is.null'],['order','created_at',{ascending:false}],['limit',1],
  ]);
+});
+it('omits the Assistant reply for a dismissed project suggestion when reopening an older page',async()=>{
+ rows.assistant_messages=[
+  {role:'assistant',content:'A different suggestion',sequence:3,request_id:'ordinary'},
+  {role:'assistant',content:'Add project Weekend garden',sequence:2,request_id:'retired'},
+  {role:'user',content:'Please help with my project',sequence:1,request_id:'retired'},
+ ];
+ accepted=[
+  {id:'retired',state:'rejected',body:{items:[{kind:'project-create'}]}},
+  {id:'ordinary',state:'rejected',body:{items:[{kind:'task-create'}]}},
+ ];
+ const body=await (await GET(new Request(`https://backend.test/api/mobile/assistant/history?conversationId=${conversation}&before=100`))).json();
+ expect(body.messages.map((message:{content:string})=>message.content)).toEqual(['Please help with my project','A different suggestion']);
+ expect(body.acceptedProposals).toEqual([]);
 });
 it.each(['accepted','workflow'] as const)('fails closed when the %s state read fails',async(read)=>{
  failedRead=read;rows.assistant_messages=[{role:'assistant',content:'Preview',request_id:'capture',sequence:1}];
