@@ -1,3 +1,4 @@
+import {assistantHistoryScope} from '@/lib/ai/assistant-coaches';
 import {z} from 'zod';
 import {authenticateNativeRequest} from '@/lib/auth/native-request';
 import {hasTrainingCapture} from '@/lib/ai/training-capture';
@@ -8,11 +9,13 @@ export function OPTIONS(){return new Response(null,{status:204,headers});}
 export async function GET(request:Request){
  try{
   const params=new URL(request.url).searchParams;
-  const parsed=z.object({conversationId:z.string().uuid().optional(),before:z.coerce.number().int().positive().safe().optional(),supportsTrainingPlans:z.literal('true').optional()}).strict().safeParse(Object.fromEntries(params));
+  const parsed=z.object({coachId:assistantHistoryScope.optional(),conversationId:z.string().uuid().optional(),before:z.coerce.number().int().positive().safe().optional(),supportsTrainingPlans:z.literal('true').optional()}).strict().safeParse(Object.fromEntries(params));
   if(!parsed.success)return respond({error:'invalid'},400);
   const auth=await authenticateNativeRequest(request);if(!auth)return respond({error:'unauthorized'},401);
   const {client,userId}=auth;
   let query=client.from('assistant_conversations').select('id').eq('user_id',userId);
+  if(!parsed.data.coachId || parsed.data.coachId==='legacy')query=query.is('coach_id',null);
+  else if(parsed.data.coachId)query=query.eq('coach_id',parsed.data.coachId);
   if(parsed.data.conversationId)query=query.eq('id',parsed.data.conversationId);
   const conversation=await query.order('last_message_at',{ascending:false}).limit(1).maybeSingle();
   if(conversation.error)return respond({error:'unavailable'},503);

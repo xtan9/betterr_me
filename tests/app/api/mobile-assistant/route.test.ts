@@ -674,3 +674,10 @@ it('returns a clarification with no material changes and rejects invalid civil d
  mocks.generate.mockResolvedValueOnce({output:{intent: "capture", planning:null, memoryUpdates:[], nextActionWindow:null, message:'Bad date',actions:[{kind:'task-create',title:'Tea',estimateMinutes:null,dueDate:'2027-02-31',projectId:null,projectKey:null}]}});
  expect((await POST(request())).status).toBe(502);expect(mocks.rpc.mock.calls.filter(call=>call[0]==='assistant_finish_turn')).toHaveLength(1);
 });
+
+it.each([['training','training coach'],['planning','life planner']])('opens a %s thread with the selected coaching role',async (coachId,role)=>{
+ const response=await POST(request({coachId}));
+ expect(response.status).toBe(200);
+ expect(mocks.rpc).toHaveBeenCalledWith('assistant_begin_turn',expect.objectContaining({p_coach_id:coachId}));
+ expect(mocks.generate.mock.calls[0][0].system).toContain(role);
+});

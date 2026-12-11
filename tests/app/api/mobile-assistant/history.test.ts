@@ -13,7 +13,7 @@ beforeEach(()=>{
   filters[table]??=[];
   let workflow=false;const calls:unknown[][]=[];queries.push({table,calls});
   const record=(method:string,args:unknown[])=>{calls.push([method,...args]);return query;};
-  const query={select:(...args:unknown[])=>record('select',args),eq:(...args:unknown[])=>{filters[table].push(args);return record('eq',args);},in:(...args:unknown[])=>{filters[table].push(args);if(args[0]==='response->>intent')workflow=true;return record('in',args);},or:(...args:unknown[])=>{workflow=true;return record('or',args);},lt:(...args:unknown[])=>{filters[table].push(args);return record('lt',args);},not:(...args:unknown[])=>record('not',args),order:(...args:unknown[])=>record('order',args),limit:(...args:unknown[])=>record('limit',args),maybeSingle:async()=>({data:workflow?rows.workflow:rows[table],error:workflow&&failedRead==='workflow'?new Error('unavailable'):null}),then:(resolve:(value:unknown)=>unknown)=>Promise.resolve({data:table==='planner_ai_proposals'?accepted:rows[table],error:table==='planner_ai_proposals'&&failedRead==='accepted'?new Error('unavailable'):null}).then(resolve)};return query;
+  const query={is:(...args:unknown[])=>record('is',args),select:(...args:unknown[])=>record('select',args),eq:(...args:unknown[])=>{filters[table].push(args);return record('eq',args);},in:(...args:unknown[])=>{filters[table].push(args);if(args[0]==='response->>intent')workflow=true;return record('in',args);},or:(...args:unknown[])=>{workflow=true;return record('or',args);},lt:(...args:unknown[])=>{filters[table].push(args);return record('lt',args);},not:(...args:unknown[])=>record('not',args),order:(...args:unknown[])=>record('order',args),limit:(...args:unknown[])=>record('limit',args),maybeSingle:async()=>({data:workflow?rows.workflow:rows[table],error:workflow&&failedRead==='workflow'?new Error('unavailable'):null}),then:(resolve:(value:unknown)=>unknown)=>Promise.resolve({data:table==='planner_ai_proposals'?accepted:rows[table],error:table==='planner_ai_proposals'&&failedRead==='accepted'?new Error('unavailable'):null}).then(resolve)};return query;
  });
 });
 it.each(['capture','planning','clarification'])('returns owner-scoped receipts and restores a %s workflow',async(intent)=>{
@@ -95,4 +95,20 @@ it('restores training cards only for clients that can review their action and oc
  expect(legacy.messages[0].content).toBe('Training plan saved.');expect(legacy.proposal).toBeNull();expect(legacy.acceptedProposals).toEqual([]);
  const current=await GET(new Request(`https://backend.test/api/mobile/assistant/history?conversationId=${conversation}&supportsTrainingPlans=true`));expect(current.status).toBe(200);
  const body=await current.json();expect(body.proposal).toEqual(training);expect(body.acceptedProposals).toEqual([training]);
+});
+
+it.each([['training','eq','training'],['planning','eq','planning'],['legacy','is',null]])(
+ 'scopes exact and recent history to %s before reading messages',async(scope,method,value)=>{
+  for(const id of ['', '&conversationId='+conversation]){
+   const response=await GET(new Request('https://betterr.me/api/mobile/assistant/history?coachId='+scope+id));
+   expect(response.status).toBe(200);
+   const read=queries.filter(query=>query.table==='assistant_conversations').at(-1)!;
+   expect(read.calls).toContainEqual([method,'coach_id',value]);
+   expect(read.calls).toContainEqual(['eq','user_id',owner]);
+  }
+ });
+
+it('restores only earlier Assistant threads for clients that omit the coach',async()=>{
+ await GET(new Request('https://betterr.me/api/mobile/assistant/history'));
+ expect(queries.find(query=>query.table==='assistant_conversations')?.calls).toContainEqual(['is','coach_id',null]);
 });
