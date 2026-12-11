@@ -14,7 +14,7 @@ export async function GET(request:Request){
   const auth=await authenticateNativeRequest(request);if(!auth)return respond({error:'unauthorized'},401);
   const {client,userId}=auth;
   let query=client.from('assistant_conversations').select('id').eq('user_id',userId);
-  if(parsed.data.coachId==='legacy')query=query.is('coach_id',null);
+  if(!parsed.data.coachId || parsed.data.coachId==='legacy')query=query.is('coach_id',null);
   else if(parsed.data.coachId)query=query.eq('coach_id',parsed.data.coachId);
   if(parsed.data.conversationId)query=query.eq('id',parsed.data.conversationId);
   const conversation=await query.order('last_message_at',{ascending:false}).limit(1).maybeSingle();

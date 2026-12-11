@@ -30,6 +30,9 @@ begin
     or public.assistant_begin_turn(gen_random_uuid(),old_chat,false,repeat('d',64),payload,'training')->>'status' is distinct from 'conflict' then
     raise exception 'Wrong coach accepted the conversation';
   end if;
+  if public.assistant_begin_turn(gen_random_uuid(),new_chat,false,repeat('e',64),payload)->>'status' is distinct from 'conflict' then
+    raise exception 'An unscoped client continued a coached conversation';
+  end if;
   if (select coach_id from public.assistant_conversations where id=old_chat) is not null then
     raise exception 'Legacy conversation was reassigned';
   end if;

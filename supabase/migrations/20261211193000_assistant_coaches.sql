@@ -16,7 +16,7 @@ declare
   result jsonb;
 begin
   if owner_id is null then return jsonb_build_object('status','not-found'); end if;
-  if p_coach_id is null or p_coach_id not in ('training','planning') then
+  if p_coach_id is not null and p_coach_id not in ('training','planning') then
     return jsonb_build_object('status','invalid');
   end if;
   perform pg_advisory_xact_lock(hashtextextended(owner_id::text||':assistant',0));
@@ -27,7 +27,7 @@ begin
     return jsonb_build_object('status','conflict');
   end if;
   result := planner_private.assistant_begin_turn(p_id,p_conversation_id,p_new,p_fingerprint,p_messages);
-  if not existed and result->>'status'='prepared' then
+  if p_coach_id is not null and not existed and result->>'status'='prepared' then
     update public.assistant_conversations set coach_id=p_coach_id
       where id=p_conversation_id and user_id=owner_id;
   end if;
@@ -43,4 +43,10 @@ revoke all on function planner_private.assistant_begin_turn(uuid,uuid,boolean,te
   public.assistant_begin_turn(uuid,uuid,boolean,text,jsonb,text) from public,anon;
 grant execute on function planner_private.assistant_begin_turn(uuid,uuid,boolean,text,jsonb,text),
   public.assistant_begin_turn(uuid,uuid,boolean,text,jsonb,text) to authenticated;
+-- Requests from earlier clients retain the unassigned Assistant namespace.
+create or replace function public.assistant_begin_turn(
+  p_id uuid, p_conversation_id uuid, p_new boolean, p_fingerprint text, p_messages jsonb
+) returns jsonb language sql security invoker set search_path=pg_catalog as $$
+  select planner_private.assistant_begin_turn(p_id,p_conversation_id,p_new,p_fingerprint,p_messages,null)
+$$;
 notify pgrst,'reload schema';

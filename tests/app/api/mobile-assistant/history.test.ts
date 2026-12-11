@@ -107,3 +107,8 @@ it.each([['training','eq','training'],['planning','eq','planning'],['legacy','is
    expect(read.calls).toContainEqual(['eq','user_id',owner]);
   }
  });
+
+it('restores only earlier Assistant threads for clients that omit the coach',async()=>{
+ await GET(new Request('https://betterr.me/api/mobile/assistant/history'));
+ expect(queries.find(query=>query.table==='assistant_conversations')?.calls).toContainEqual(['is','coach_id',null]);
+});
