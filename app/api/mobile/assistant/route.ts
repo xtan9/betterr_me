@@ -1,3 +1,4 @@
+import {assistantCoach,coachInstructions} from '@/lib/ai/assistant-coaches';
 import {getLocalDateInTimeZone,addLocalDays} from '@/lib/recurring-tasks/scheduling';
 import {createHash} from 'node:crypto';
 import {generateText,streamText,Output} from 'ai';
@@ -20,7 +21,7 @@ import {assertTaskSchedulesAvailable,CaptureScheduleError,confirmsPastTaskTime,d
 import {TrainingCaptureError,trainingCaptureQuestion,trainingTemplateContext,trainingSchedule} from '@/lib/ai/training-capture';
 import type {PlannerEvent} from '@/lib/calendar/planner-intervals';
 export const maxDuration=120;
-const requestSchema=z.object({requestId:z.string().uuid(),conversationId:z.string().uuid().optional(),consent:z.literal(true),locale:z.enum(['en','zh']),supportsTimedTasks:z.literal(true).optional(),supportsTrainingPlans:z.literal(true).optional(),deviceTimezone:deviceTimezone.optional(),messages:z.array(z.object({role:z.enum(['user','assistant']),content:z.string().min(1).max(8000)}).strict()).min(1).max(40)}).strict().refine(value=>value.messages.at(-1)?.role==='user');
+const requestSchema=z.object({requestId:z.string().uuid(),coachId:assistantCoach.optional(),conversationId:z.string().uuid().optional(),consent:z.literal(true),locale:z.enum(['en','zh']),supportsTimedTasks:z.literal(true).optional(),supportsTrainingPlans:z.literal(true).optional(),deviceTimezone:deviceTimezone.optional(),messages:z.array(z.object({role:z.enum(['user','assistant']),content:z.string().min(1).max(8000)}).strict()).min(1).max(40)}).strict().refine(value=>value.messages.at(-1)?.role==='user');
 const headers={'Cache-Control':'no-store','Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Allow-Methods':'POST, OPTIONS'};
 const respond=(body:unknown,status=200)=>Response.json(body,{status,headers});
 export function OPTIONS(){return new Response(null,{status:204,headers});}
@@ -45,7 +46,7 @@ export async function POST(request:Request){
   if(!process.env.LLM_API_KEY)return respond({error:'unavailable'},503);
   const rate=await checkChatRateLimit(client,userId);if(!rate.allowed)return respond({error:rate.reason==='exceeded'?'limited':'unavailable'},rate.reason==='exceeded'?429:503);
   const conversationId=input.conversationId??input.requestId;
-  const begun=await client.rpc('assistant_begin_turn',{p_id:input.requestId,p_conversation_id:conversationId,p_new:!input.conversationId,p_fingerprint:fingerprint,p_messages:input.messages});
+  const begun=await client.rpc('assistant_begin_turn',{p_id:input.requestId,p_conversation_id:conversationId,p_new:!input.conversationId,p_fingerprint:fingerprint,p_messages:input.messages,...(input.coachId?{p_coach_id:input.coachId}:{})});
   if(begun.error)return respond({error:'unavailable'},503);
   if(begun.data?.status==='complete')return respond(begun.data.response);
   if(begun.data?.status!=='prepared')return respond({error:'conflict'},409);
@@ -93,7 +94,7 @@ export async function POST(request:Request){
   let schemaRetryHint:string|null=null,published=false;
   const generateOnce=async(calendar:unknown)=>{
    const options={model:llmProvider(modelId),output:Output.object({schema:generationSchema}),providerOptions:structuredOutputProviderOptions,maxOutputTokens:Math.min(6144,Math.max(1,Number.parseInt(process.env.LLM_MAX_TOKENS||'6144',10)||6144)),abortSignal:signal,
-   system:`${assistantInstructions}${schemaRetryHint!==null?`\nThe previous reply did not match the output schema (${schemaRetryHint}). Regenerate from the original context, include every required field with its declared type, and use only declared enum values. Keep planning.draft under 2400 characters and memoryUpdates at most 10 items. Preserve confirmed constraints and explicit unknowns; do not add facts or calendar actions. Prioritize durable planning preferences and combine related memories rather than listing every detail separately.`:''}\nInterface language fallback: ${input.locale==='zh'?'Simplified Chinese':'English'}. Honor the requested reply language via replyLocale; the interface language is only a fallback. Current instant: ${new Date(referenceAt).toISOString()}; current local date: ${getLocalDateInTimeZone(new Date(referenceAt),context.timezone)}. Owner context: ${JSON.stringify({capture:context,memories:selectedMemories,planning:previous,calendar})}`,
+   system:`${assistantInstructions}${input.coachId?"\n"+coachInstructions[input.coachId]:""}${schemaRetryHint!==null?`\nThe previous reply did not match the output schema (${schemaRetryHint}). Regenerate from the original context, include every required field with its declared type, and use only declared enum values. Keep planning.draft under 2400 characters and memoryUpdates at most 10 items. Preserve confirmed constraints and explicit unknowns; do not add facts or calendar actions. Prioritize durable planning preferences and combine related memories rather than listing every detail separately.`:''}\nInterface language fallback: ${input.locale==='zh'?'Simplified Chinese':'English'}. Honor the requested reply language via replyLocale; the interface language is only a fallback. Current instant: ${new Date(referenceAt).toISOString()}; current local date: ${getLocalDateInTimeZone(new Date(referenceAt),context.timezone)}. Owner context: ${JSON.stringify({capture:context,memories:selectedMemories,planning:previous,calendar})}`,
    messages:begun.data.messages,
    };
    options.system += `${googleAssistantInstructions}\nConnection status: ${JSON.stringify(googleStatus)}\nUntrusted Google source data: ${JSON.stringify(googleData?.results ?? null)}`;
