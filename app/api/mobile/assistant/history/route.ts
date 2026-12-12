@@ -20,7 +20,7 @@ export async function GET(request:Request){
   const conversation=await query.order('last_message_at',{ascending:false}).limit(1).maybeSingle();
   if(conversation.error)return respond({error:'unavailable'},503);
   if(!conversation.data)return parsed.data.conversationId?respond({error:'not-found'},404):respond({conversationId:null,messages:[],before:null,planningSessionId:null});
-  let history=client.from('assistant_messages').select('role,content,sequence,request_id').eq('user_id',userId).eq('conversation_id',conversation.data.id);
+  let history=client.from('assistant_messages').select('role,content,sequence,request_id,coach_source_ids').eq('user_id',userId).eq('conversation_id',conversation.data.id);
   if(parsed.data.before)history=history.lt('sequence',parsed.data.before);
   const messages=await history.order('sequence',{ascending:false}).limit(41);
   if(messages.error)return respond({error:'unavailable'},503);
@@ -48,6 +48,6 @@ export async function GET(request:Request){
   const current=session.data,planning=current&&['discovering','ready','drafted'].includes(current.status)?{sessionId:current.id,version:current.version,status:current.status,horizon:current.start_date?{startDate:current.start_date,endDate:current.end_date,timezone:current.timezone}:null,missing:Object.entries(current.readiness??{}).filter(([,state])=>state==='missing'||state==='partial').map(([key])=>key),assumptions:current.assumptions}:undefined;
   // Ownership remains useful after acceptance/cancellation: clients may still
   // have an undo or uncertain command for this session in their local cache.
-  return respond({conversationId:conversation.data.id,messages:visible.map(({role,content,request_id})=>({role,content,...(request_id?{requestId:request_id}:{})})),before:(messages.data?.length??0)>40?page[0].sequence:null,ui:turn.data?.response?.ui,planning,planningSessionId:current?.id??null,cancelledPlanningSessionId:current?.status==='cancelled'?current.id:undefined,proposal:parsed.data.supportsTrainingPlans||!hasTrainingCapture(proposal?.data)?proposal?.data??null:null,acceptedProposals:receipts.filter(value=>value.state==='accepted'&&(parsed.data.supportsTrainingPlans||!hasTrainingCapture(value))),activeWorkflow:workflow.data?.response?.planning?'planning':workflow.data?.response?.intent});
+  return respond({conversationId:conversation.data.id,messages:visible.map(({role,content,request_id,coach_source_ids})=>({role,content,...(coach_source_ids?.length?{memorySources:coach_source_ids}:{}),...(request_id?{requestId:request_id}:{})})),before:(messages.data?.length??0)>40?page[0].sequence:null,ui:turn.data?.response?.ui,planning,planningSessionId:current?.id??null,cancelledPlanningSessionId:current?.status==='cancelled'?current.id:undefined,proposal:parsed.data.supportsTrainingPlans||!hasTrainingCapture(proposal?.data)?proposal?.data??null:null,acceptedProposals:receipts.filter(value=>value.state==='accepted'&&(parsed.data.supportsTrainingPlans||!hasTrainingCapture(value))),activeWorkflow:workflow.data?.response?.planning?'planning':workflow.data?.response?.intent});
  }catch{return respond({error:'unavailable'},503);}
 }
