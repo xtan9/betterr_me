@@ -1,7 +1,4 @@
 import { z } from 'zod';
-import { forgottenMemoryCopies } from '@/lib/ai/coach-forgetting';
-import { llmProvider } from '@/lib/ai/provider';
-import { AVAILABLE_MODELS, DEFAULT_MODEL_ID } from '@/lib/ai/models';
 import { assistantCoach } from '@/lib/ai/assistant-coaches';
 import { authenticateNativeRequest } from '@/lib/auth/native-request';
 
@@ -67,47 +64,13 @@ export async function POST(request: Request) {
     const { coachId, id, version, action, content } = params.data;
     const auth = await authenticateNativeRequest(request);
     if (!auth) return respond({ error: 'unauthorized' }, 401);
-    let copies: { id: string; version: string }[] = [];
-    if (action === 'forget') {
-      const selected = await auth.client
-        .rpc('coach_memory_list', { p_coach: coachId })
-        .select('id,content,updated_at')
-        .eq('id', id)
-        .maybeSingle();
-      if (selected.error) return respond({ error: 'unavailable' }, 503);
-      if (selected.data) {
-        if (selected.data.updated_at !== version) return respond({ error: 'conflict' }, 409);
-        const configured = process.env.LLM_MODEL;
-        const model =
-          configured && AVAILABLE_MODELS.some((model) => model.id === configured)
-            ? configured
-            : DEFAULT_MODEL_ID;
-        copies = await forgottenMemoryCopies(
-          auth.client,
-          coachId,
-          'Forget the selected memory.',
-          selected.data.content,
-          llmProvider(model),
-          request.signal,
-          id,
-        );
-      }
-    }
-    const { data, error } =
-      action === 'forget'
-        ? await auth.client.rpc('forget_coach_memory', {
-            p_coach: coachId,
-            p_id: id,
-            p_version: version,
-            p_copies: copies,
-          })
-        : await auth.client.rpc('change_coach_memory', {
-            p_coach: coachId,
-            p_id: id,
-            p_version: version,
-            p_action: action,
-            p_content: content,
-          });
+    const { data, error } = await auth.client.rpc('change_coach_memory', {
+      p_coach: coachId,
+      p_id: id,
+      p_version: version,
+      p_action: action,
+      p_content: content,
+    });
     if (error) return respond({ error: 'unavailable' }, 503);
     if (data?.status === 'complete') return respond({ status: 'complete' });
     return respond(

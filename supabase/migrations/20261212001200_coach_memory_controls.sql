@@ -17,7 +17,8 @@ begin
   if item.status<>'active' or item.updated_at<>p_version then return jsonb_build_object('status','conflict'); end if;
   if p_action='forget' then
     update public.user_memories set status='deleted',updated_at=clock_timestamp()
-      where user_id=owner_id and coach_id is not distinct from item.coach_id and key=item.key and temporality=item.temporality and status<>'deleted';
+      where user_id=owner_id and coach_id is not distinct from item.coach_id and temporality=item.temporality
+        and (key=item.key or lower(trim(content))=lower(trim(item.content))) and status<>'deleted';
   else
     -- Keep the reviewed version, its original authorship and its source.
     insert into public.user_memories(user_id,coach_id,kind,key,content,confidence,status,temporality,
@@ -76,32 +77,3 @@ language sql stable security invoker set search_path='' as $$
 $$;
 revoke all on function public.coach_memory_profile(text,integer) from public,anon;
 grant execute on function public.coach_memory_profile(text,integer) to authenticated;
-
-create function planner_private.forget_coach_memory(p_coach text,p_id uuid,p_version timestamptz,p_copies jsonb)
-returns jsonb language plpgsql security definer set search_path='' as $$
-declare owner_id uuid:=auth.uid(); receipt jsonb;
-begin
-  if owner_id is null or p_coach is null or p_coach not in ('training','planning') then
-    return jsonb_build_object('status','not-found'); end if;
-  perform pg_advisory_xact_lock(hashtextextended(owner_id::text||':assistant',0));
-  if exists(select 1 from public.user_memories m where m.user_id=owner_id and m.id=p_id
-    and (m.coach_id=p_coach or m.coach_id is null) and m.status='deleted') then
-    return jsonb_build_object('status','complete'); end if;
-  if exists(select 1 from jsonb_to_recordset(p_copies) as copy(id uuid,version timestamptz)
-    left join public.user_memories m on m.id=copy.id and m.user_id=owner_id and (m.coach_id=p_coach or m.coach_id is null)
-    where m.id is null or m.updated_at is distinct from copy.version or m.status<>'active') then
-    return jsonb_build_object('status','conflict'); end if;
-  receipt:=planner_private.change_coach_memory(p_coach,p_id,p_version,'forget',null);
-  if receipt->>'status'='complete' then
-    update public.user_memories m set status='deleted',updated_at=clock_timestamp() where m.user_id=owner_id
-      and (m.coach_id=p_coach or m.coach_id is null) and m.status='active'
-      and m.id in(select copy.id from jsonb_to_recordset(p_copies) as copy(id uuid));
-  end if;
-  return receipt;
-end $$;
-create function public.forget_coach_memory(p_coach text,p_id uuid,p_version timestamptz,p_copies jsonb)
-returns jsonb language sql security invoker set search_path='' as $$
- select planner_private.forget_coach_memory(p_coach,p_id,p_version,p_copies)
-$$;
-revoke all on function planner_private.forget_coach_memory(text,uuid,timestamptz,jsonb),public.forget_coach_memory(text,uuid,timestamptz,jsonb) from public,anon;
-grant execute on function planner_private.forget_coach_memory(text,uuid,timestamptz,jsonb),public.forget_coach_memory(text,uuid,timestamptz,jsonb) to authenticated;

@@ -133,7 +133,6 @@ export async function forgottenMemoryCopies(
   subject: string,
   model: LanguageModel,
   signal: AbortSignal,
-  explicitId?: string,
 ) {
   const selected: { id: string; version: string }[] = [];
   for (let offset = 0; ; offset += 30) {
@@ -143,8 +142,6 @@ export async function forgottenMemoryCopies(
       .array(z.object({ id: z.string().uuid(), content: z.string(), updated_at: z.string() }))
       .max(30)
       .parse(data);
-    const candidates = rows.filter((row) => row.id !== explicitId);
-    if (!candidates.length && explicitId && rows.length < 30) return selected;
     const result = await generateText({
       model,
       abortSignal: signal,
@@ -153,12 +150,12 @@ export async function forgottenMemoryCopies(
       maxOutputTokens: 400,
       system:
         'Read the latest user request. Authorize a removal only when the user explicitly asks to forget information (including a reference such as “forget that”). Data fields are quoted. Select the zero-based indices of entries that express the specific fact to forget, including translations. Preserve other facts on the same topic, temporary exceptions with a different value, and uncertain matches.',
-      prompt: JSON.stringify({ latest, subject, entries: candidates.map((row) => row.content) }),
+      prompt: JSON.stringify({ latest, subject, entries: rows.map((row) => row.content) }),
     });
     const decision = forgetDecision.parse(result.output);
     if (!decision.authorized) throw new Error('Memory removal was not authorized');
     for (const index of new Set(decision.duplicateIndices)) {
-      const row = candidates[index];
+      const row = rows[index];
       if (row) selected.push({ id: row.id, version: row.updated_at });
     }
     if (rows.length < 30) return selected;

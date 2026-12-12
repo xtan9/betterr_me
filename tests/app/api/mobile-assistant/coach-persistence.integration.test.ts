@@ -92,6 +92,8 @@ it.skipIf(!root)(
     }
     mocks.generate.mockResolvedValueOnce({ output: { ...output, memoryUpdates: [pref] } });
     await send('training', 'On weekdays I can train for forty minutes.');
+    const duplicate = 'I can fit two twenty-minute blocks on a work night.';
+    await send('training', duplicate);
     await send('training', 'Please plan my warm-up.');
     client = newClient();
     mocks.generate
@@ -130,6 +132,21 @@ it.skipIf(!root)(
     expect((await mutate('forget', null, edited.updated_at)).status).toBe(200);
     client = newClient();
     expect((await list()).some((row) => row.id === item.id)).toBe(false);
+    let checkedDuplicate = false;
+    mocks.generate.mockImplementation((options) => {
+      if (options.system.startsWith('Classify data')) {
+        const entries = JSON.parse(options.prompt).entries as string[];
+        if (entries.includes(duplicate)) checkedDuplicate = true;
+        return {
+          output: { unrelated: entries.flatMap((entry, index) => (entry === duplicate ? [] : [index])) },
+        };
+      }
+      expect(options.system).not.toContain(duplicate);
+      return { output: { ...output, message: 'How much time do you have today?' } };
+    });
+    await send('training', 'How long did I say I had on a work night?');
+    expect(checkedDuplicate).toBe(true);
+    expect((await client.from('coach_filter_receipts').select('token').limit(1)).data).toHaveLength(1);
     expect((await client.rpc('coach_forget_rules', { p_coach: 'planning', p_offset: 0 })).data).toEqual([]);
   },
 );

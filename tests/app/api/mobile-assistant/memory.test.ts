@@ -14,12 +14,7 @@ it('requires a native owner and treats an inaccessible source as missing', async
 });
 it('preserves a concurrent correction and validates the forget command', async () => {
   mocks.auth.mockResolvedValue({ client: { rpc: mocks.rpc } });
-  const read = {
-    select: () => read,
-    eq: () => read,
-    maybeSingle: async () => ({ data: { updated_at: '2026-12-12T00:00:00Z' }, error: null }),
-  };
-  mocks.rpc.mockReturnValueOnce(read);
+  mocks.rpc.mockResolvedValueOnce({ data: { status: 'conflict' }, error: null });
   const post = (content: string | null) =>
     new Request(endpoint, {
       method: 'POST',
