@@ -693,5 +693,17 @@ it('uses the owner’s saved coach name for a continuing conversation', async ()
  });
  expect((await POST(request({coachId:'training',conversationId:'61300000-0000-0000-0000-000000000005'}))).status).toBe(200);
  expect(mocks.generate.mock.calls[0][0].system).toContain('training coach');
- expect(JSON.stringify(mocks.generate.mock.calls[0][0])).toContain('阿哲');
+ expect(mocks.generate.mock.calls[0][0].messages[0]).toEqual({role:'user',content:JSON.stringify({coachDisplayName:'阿哲'})});
+});
+
+it('continues coach chat when its optional display name cannot be loaded', async () => {
+ const fallback = mocks.from.getMockImplementation()!;
+ mocks.from.mockImplementation((table: string) => {
+   if (table !== 'assistant_coach_profiles') return fallback(table);
+   const query = {select: () => query, eq: () => query, maybeSingle: async () => ({data:null,error:{code:'PGRST205'}})};
+   return query;
+ });
+ expect((await POST(request({coachId:'planning'}))).status).toBe(200);
+ expect(mocks.generate.mock.calls[0][0].system).toContain('life planner');
+ expect(mocks.generate.mock.calls[0][0].system).toContain('display name is temporarily unavailable');
 });
