@@ -36,6 +36,15 @@ begin
   if (select coach_id from public.assistant_conversations where id=old_chat) is not null then
     raise exception 'Legacy conversation was reassigned';
   end if;
+  result := public.assistant_finish_turn(request_id,repeat('b',64),
+    '{"message":"Okay","intent":"conversation","planning":null,"missing":[],"ui":{"quickReplies":[]},"capture":{"message":"Okay","items":[]},"memoryUpdates":[{"operation":"upsert","kind":"preference","key":"training-time","content":"Forty minutes on weekdays","confidence":1,"temporality":"durable"}]}');
+  if result->>'status' is distinct from 'complete' or exists (select 1 from public.user_memories where key='training-time') then
+    raise exception 'A private coaching preference was exposed to the unscoped Assistant';
+  end if;
+  if not exists (select 1 from public.coach_memory_list('training') m where m.key='training-time')
+    or exists (select 1 from public.coach_memory_list('planning') m where m.key='training-time') then
+    raise exception 'Coach memory was lost or shared with a different coach';
+  end if;
   reset role;
   perform setval('public.assistant_messages_sequence_seq',sequence_value,sequence_called);
 end $$;

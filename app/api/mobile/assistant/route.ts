@@ -81,7 +81,7 @@ export async function POST(request:Request){
   if(tasks.error||profile.error)return respond({error:'unavailable'},503);
   const context:CaptureContext={tasks:tasks.data??[],timezone:input.deviceTimezone??(referenceTimezone.success?referenceTimezone.data:profile.data?.timezone||'UTC'),referenceAt,supportsTimedTasks:input.supportsTimedTasks,supportsTrainingPlans:input.supportsTrainingPlans,...trainingContext,pastTimeConfirmed:confirmsPastTaskTime(begun.data.messages)};
   const [memories,session]=await Promise.all([
-   client.from('user_memories').select('id,kind,key,content,confidence,temporality,updated_at,effective_from,effective_until').eq('user_id',userId).eq('status','active').or(`effective_until.is.null,effective_until.gt.${new Date().toISOString()}`).order('temporality',{ascending:false}).order('updated_at',{ascending:false}).limit(200),
+   input.coachId ? client.rpc('coach_memory_list',{p_coach:input.coachId}) : client.from('user_memories').select('id,kind,key,content,confidence,temporality,updated_at,effective_from,effective_until').eq('user_id',userId).eq('status','active').or(`effective_until.is.null,effective_until.gt.${new Date().toISOString()}`).order('temporality',{ascending:false}).order('updated_at',{ascending:false}).limit(200),
    client.from('planning_sessions').select('*').eq('user_id',userId).eq('conversation_id',conversationId).maybeSingle(),
   ]);
   if(memories.error||session.error)return respond({error:'unavailable'},503);
