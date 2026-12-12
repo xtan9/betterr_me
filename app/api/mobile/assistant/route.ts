@@ -1,5 +1,6 @@
-import {coachHistoryFilter} from '@/lib/ai/coach-forgetting';
-import {moreRecall,recallCursor,projectCoachMemories,coachRecallOutput,initialRecallQuery,recallInstructions,recallPage,type RecalledMessage} from '@/lib/ai/coach-recall';
+import {coachSourceProof,verifiedCoachSource} from '@/lib/ai/coach-source-proof';
+import {coachHistoryFilter,forgottenMemoryCopies} from '@/lib/ai/coach-forgetting';
+import {moreRecall,recallCursor,currentCoachMemories,coachRecallOutput,initialRecallQuery,recallInstructions,recallPage,type RecalledMessage} from '@/lib/ai/coach-recall';
 import {assistantCoach,coachInstructions} from '@/lib/ai/assistant-coaches';
 import {getLocalDateInTimeZone,addLocalDays} from '@/lib/recurring-tasks/scheduling';
 import {createHash} from 'node:crypto';
@@ -76,6 +77,7 @@ export async function POST(request:Request){
   const replySchema=(requestedLocale?intentSchema.extend({replyLocale:z.literal(requestedLocale)}):intentSchema).extend({googleRead:googleReadRequest});
   const generationSchema=replySchema.extend({
    recallSearch:input.coachId ? coachRecallOutput.recallSearch : z.null().optional(),
+   recallQuotes:input.coachId ? coachRecallOutput.recallQuotes : z.null().optional(),
    forgetSubject:input.coachId ? coachRecallOutput.forgetSubject : z.null().optional(),
    recallCitations:input.coachId ? coachRecallOutput.recallCitations : z.null().optional(),
   });
@@ -88,20 +90,31 @@ export async function POST(request:Request){
   if(tasks.error||profile.error)return respond({error:'unavailable'},503);
   const context:CaptureContext={tasks:tasks.data??[],timezone:input.deviceTimezone??(referenceTimezone.success?referenceTimezone.data:profile.data?.timezone||'UTC'),referenceAt,supportsTimedTasks:input.supportsTimedTasks,supportsTrainingPlans:input.supportsTrainingPlans,...trainingContext,pastTimeConfirmed:confirmsPastTaskTime(begun.data.messages)};
   const [memories,session]=await Promise.all([
-   input.coachId ? client.rpc('coach_memory_list',{p_coach:input.coachId}) : client.from('user_memories').select('id,kind,key,content,confidence,temporality,updated_at,effective_from,effective_until').eq('user_id',userId).eq('status','active').or(`effective_until.is.null,effective_until.gt.${new Date().toISOString()}`).order('temporality',{ascending:false}).order('updated_at',{ascending:false}).limit(200),
+   input.coachId ? Promise.resolve({data:[],error:null}) : client.from('user_memories').select('id,kind,key,content,confidence,temporality,updated_at,effective_from,effective_until').eq('user_id',userId).eq('status','active').or(`effective_until.is.null,effective_until.gt.${new Date().toISOString()}`).order('temporality',{ascending:false}).order('updated_at',{ascending:false}).limit(200),
    client.from('planning_sessions').select('*').eq('user_id',userId).eq('conversation_id',conversationId).maybeSingle(),
   ]);
   if(memories.error||session.error)return respond({error:'unavailable'},503);
   let previous:PlanningState|null=session.data&&!['applied','cancelled'].includes(session.data.status)?{id:session.data.id,status:session.data.status,horizon:session.data.start_date?{startDate:session.data.start_date,endDate:session.data.end_date,timezone:session.data.timezone}:null,readiness:session.data.readiness,facts:session.data.facts,assumptions:session.data.assumptions,travelMinutes:session.data.travel_minutes??null}:null;
   const configured=process.env.LLM_MODEL,modelId=configured&&AVAILABLE_MODELS.some(model=>model.id===configured)?configured:DEFAULT_MODEL_ID;
   const runTurn=async(emit?: (text:string)=>void,signal=request.signal)=>{
-  const filter=input.coachId ? await coachHistoryFilter(client,input.coachId,llmProvider(modelId),signal) : async <T>(rows:T[])=>rows;
+  const filter=input.coachId ? await coachHistoryFilter(client,userId,input.coachId,llmProvider(modelId),signal) : async <T>(rows:T[])=>rows;
   const transcript=begun.data.messages as {role:'user'|'assistant';content:string}[];
-  const messages=[...await filter(transcript.slice(0,-1),row=>row.content),transcript[transcript.length-1]];
-  const memoryRows:Memory[]=input.coachId ? projectCoachMemories(memories.data??[],input.coachId) : memories.data??[];
+  const proofs=begun.data.replyProofs??[];
+  let replyIndex=0,hasThreadOnlyContext=false,missingSource=false;
+  const readable=transcript.slice(0,-1).filter(row=>{
+    if(row.role==='user'||!input.coachId)return true;
+    const entry=proofs[replyIndex++];
+    const origin={owner:userId,coach:input.coachId,conversation:conversationId,request:entry?.request,content:row.content};
+    if(entry?.request && verifiedCoachSource(origin,entry.proof))return true;
+    if(entry?.request && verifiedCoachSource(origin,entry.proof,'thread')){hasThreadOnlyContext=true;return true;}
+    missingSource=true;
+    return false;
+  });
+  const messages=[...await filter(readable,row=>row.content),transcript[transcript.length-1]];
+  const memoryRows:Memory[]=memories.data??[];
   if(previous) previous=(await filter([previous],JSON.stringify))[0]??null;
   if(previousCapture?.length) previousCapture=await filter(previousCapture,JSON.stringify);
-  const visibleMemories=async (plan:PlanningState|null)=>filter(selectMemories(memoryRows,plan,new Date()),row=>row.content);
+  const visibleMemories=async (plan:PlanningState|null)=>filter(input.coachId ? await currentCoachMemories(client,input.coachId,plan,new Date()) : selectMemories(memoryRows,plan,new Date()),row=>row.content);
   let selectedMemories=await visibleMemories(previous);
   const savedSearch=recallCursor.safeParse(priorTurn.data?.response?.ui?.recallNext);
   const continuation=savedSearch.success && Object.values(moreRecall).some(action=>action.value===latest.trim()) ? savedSearch.data : null;
@@ -109,7 +122,7 @@ export async function POST(request:Request){
   let evidence:RecalledMessage[]=[];
   let moreMatches=false, searched=!!continuation;
   if(input.coachId && (continuation || lookup.query.terms.length)){
-   const page=await recallPage(client,input.coachId,lookup.query,lookup.exclude,lookup.offset);
+   const page=await recallPage(client,userId,input.coachId,lookup.query,lookup.exclude,lookup.offset);
    evidence=await filter(page.messages,row=>row.content);
    moreMatches=page.more;
   }
@@ -148,7 +161,7 @@ export async function POST(request:Request){
     // Other replies may stream complete, checked sentences while the model works.
     // An active draft can be cancelled by this reply. Its acknowledgement must
     // wait for the versioned transaction, even before the flag has streamed in.
-    if(!input.coachId&&(!googleStatus.configured || googleData || partial.googleRead === null)&&!previous&&['conversation','clarification'].includes(partial.intent??'')&&!partial.planning&&!partial.cancelPlanning&&typeof partial.message==='string'){
+    if((!input.coachId||(!evidence.length&&!selectedMemories.length&&messages.length===1 && partial.recallSearch===null && partial.forgetSubject===null))&&(!googleStatus.configured || googleData || partial.googleRead === null)&&!previous&&['conversation','clarification'].includes(partial.intent??'')&&!partial.planning&&!partial.cancelPlanning&&typeof partial.message==='string'){
      const prefix=publicAssistantPrefix(partial.message);if(prefix){published=true;emit(prefix);}
     }
    }
@@ -170,7 +183,7 @@ export async function POST(request:Request){
   const search=generationSchema.parse(result.output).recallSearch;
   if(input.coachId && search && !continuation){
    lookup={query:search,offset:0,exclude:input.requestId};
-   const page=await recallPage(client,input.coachId,search,input.requestId);
+   const page=await recallPage(client,userId,input.coachId,search,input.requestId);
    evidence=[...new Map([...await filter(page.messages,row=>row.content),...evidence].map(row=>[row.id,row])).values()].slice(0,12);
    moreMatches=page.more;
    searched=true;
@@ -202,9 +215,13 @@ export async function POST(request:Request){
    }
   }
   if(signal.aborted)throw new Error('Cancelled');
-  const {googleRead: _googleRead, recallSearch: _recallSearch, recallCitations, forgetSubject, ...generated}=generationSchema.parse(result.output),recommendationAt=Date.now();
-  if (googleData || usedGoogleCalendar || begun.data.messages.some((message: {content:string}) => /mail\.google\.com|calendar\.google\.com/.test(message.content))) generated.memoryUpdates=[];
-  if (input.coachId) generated.memoryUpdates=await filter(generated.memoryUpdates,JSON.stringify);
+  const {googleRead: _googleRead, recallSearch: _recallSearch, recallCitations, recallQuotes, forgetSubject:requestedForget, ...generated}=generationSchema.parse(result.output),recommendationAt=Date.now();
+  if (hasThreadOnlyContext || (missingSource && (previous||previousCapture?.length)) || googleData || usedGoogleCalendar || begun.data.messages.some((message: {content:string}) => /mail\.google\.com|calendar\.google\.com/.test(message.content))) generated.memoryUpdates=[];
+  const removal=generated.memoryUpdates.find(update=>update.operation==='supersede' && !update.replacement);
+  const forgetSubject=requestedForget ?? (input.coachId && removal?.operation==='supersede' ? selectedMemories.find(row=>row.id===removal.memoryId)?.content : null);
+  const forgetIds=input.coachId && forgetSubject ? await forgottenMemoryCopies(client,input.coachId,latest,forgetSubject,llmProvider(modelId),signal):[];
+  if(input.coachId)generated.memoryUpdates=generated.memoryUpdates.filter(update=>update.operation!=='supersede'||update.replacement!==null);
+  if (input.coachId) generated.memoryUpdates=await filter(generated.memoryUpdates,update=>update.operation==='upsert'?update.content:update.replacement?.content??'');
   if(generated.cancelPlanning&&(!previous||!session.data?.version||generated.intent!=='conversation'||generated.planning||generated.actions.length||generated.nextActionWindow||generated.followUp))throw new Error('Invalid draft cancellation');
   // The duration buttons confirm relative availability. Resolve their exact
   // conversational text after generation so latency does not consume a minute.
@@ -262,18 +279,24 @@ export async function POST(request:Request){
   output.capture.message = output.message;
   const supersedeCapture=output.capture.items.length&&sourceCapture.data?.state==='pending'?{proposalId:sourceCapture.data.id,version:sourceCapture.data.version}:undefined;
   const citationsUsed=new Set(recallCitations??[]);
-  const memorySources=evidence.filter(row=>citationsUsed.has(row.id)).map(row=>row.id);
-  const safeForRecall=input.coachId && !sources.length && !googleData && !usedGoogleCalendar &&
+  for (const quote of recallQuotes??[]) {
+    if(!evidence.some(row=>row.id===quote.id && row.content.includes(quote.text))) throw new Error('Unverified historical quote');
+    citationsUsed.add(quote.id);
+  }
+  const permittedSources=new Set([...evidence.map(row=>row.id),...selectedMemories.flatMap(row=>row.source_message_id?[row.source_message_id]:[])]);
+  const memorySources=[...citationsUsed].filter(id=>permittedSources.has(id)).slice(0,8);
+  const safeForRecall=input.coachId && !hasThreadOnlyContext && !(missingSource && (previous||previousCapture?.length)) && !sources.length && !googleData && !usedGoogleCalendar &&
     !begun.data.messages.some((row:{content:string})=>/mail\.google\.com|calendar\.google\.com/i.test(row.content));
   const offerMore=input.coachId && moreMatches && output.intent==='conversation' && (searched || memorySources.length);
   if(offerMore)output.ui.quickReplies=[...output.ui.quickReplies.slice(0,2),moreRecall[output.replyLocale]];
-  const savedUI={...output.ui,...(offerMore?{recallNext:{...lookup,offset:lookup.offset+8}}:{}),...(input.coachId?{memoryVersion:begun.data.memoryVersion??null}:{}),...(forgetSubject?{forgetSubject}:{}),...(memorySources.length?{memorySources}:{}),...(safeForRecall?{allowCoachRecall:true}:{})};
+  const sourceProof=input.coachId ? coachSourceProof({owner:userId,coach:input.coachId,conversation:conversationId,request:input.requestId,content:output.message},safeForRecall?'recall':'thread'):null;
+  const savedUI={...output.ui,...(offerMore?{recallNext:{...lookup,offset:lookup.offset+8}}:{}),...(input.coachId?{memoryVersion:begun.data.memoryVersion??null,memoryTimezone:context.timezone}:{}),...(forgetSubject?{forgetSubject,forgetIds:forgetIds.map(row=>row.id)}:{}),...(memorySources.length?{memorySources}:{}),...(sourceProof?{allowCoachRecall:!!safeForRecall,sourceProof}:{})};
   const storedOutput={message:output.message,intent:output.intent,planning:output.planning,missing:output.missing,ui:savedUI,capture:output.capture,memoryUpdates:output.memoryUpdates,...(generated.cancelPlanning?{cancelPlanning:{sessionId:session.data.id,version:session.data.version}}:{}),...(supersedeCapture?{supersedeCapture}:{})};
   if(!input.coachId&&!generated.cancelPlanning)emit?.(output.message);
   if(signal.aborted)throw new Error('Cancelled');
   const stored=await client.rpc('assistant_finish_turn',{p_id:input.requestId,p_fingerprint:fingerprint,p_output:storedOutput});
   if(stored.error||stored.data?.status!=='complete')return {body:{error:stored.data?.status==='conflict'?'conflict':'unavailable'},status:stored.data?.status==='conflict'?409:502};
-  if(input.coachId||generated.cancelPlanning)emit?.(output.message);
+  if(input.coachId||generated.cancelPlanning)emit?.(stored.data.response.message);
   return {body:stored.data.response,status:200};
   };
   if(request.headers.get('accept')?.includes('application/x-ndjson'))return captureStreamResponse(request.signal,headers,async(emit,signal)=>{

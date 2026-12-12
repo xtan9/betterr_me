@@ -1,10 +1,11 @@
 -- User-authored messages can be recalled from existing coach conversations.
 -- Previously generated replies do not carry reliable provider-data provenance.
 alter table public.assistant_messages add column coach_recallable boolean not null default false;
+alter table public.assistant_messages add column coach_source_proof text;
 create index assistant_messages_owner_time on public.assistant_messages(user_id,created_at desc,sequence desc);
 
 create function planner_private.coach_recall(p_coach text,p_terms text[],p_start timestamptz,p_end timestamptz,p_exclude uuid,p_offset integer)
-returns table(id uuid,conversation_id uuid,sequence bigint,role text,content text,created_at timestamptz)
+returns table(id uuid,conversation_id uuid,sequence bigint,role text,content text,created_at timestamptz,request_id uuid,coach_source_proof text)
 language sql stable security definer set search_path='' as $$
   with terms as (
     select distinct lower(trim(v)) as term from unnest(p_terms) v
@@ -15,7 +16,9 @@ language sql stable security definer set search_path='' as $$
     join public.assistant_conversations c on c.id=m.conversation_id and c.user_id=m.user_id
     where m.user_id=(select auth.uid()) and c.coach_id=p_coach and p_coach in ('training','planning')
       and (m.role='user' or m.coach_recallable)
-      and (p_exclude is null or m.request_id is distinct from p_exclude)
+      and (p_exclude is null or m.sequence < (select anchor.sequence from public.assistant_turns t
+        join public.assistant_messages anchor on anchor.id=t.source_message_id and anchor.user_id=t.user_id
+        where t.id=p_exclude and t.user_id=m.user_id))
       and (p_start is null or m.created_at>=p_start) and (p_end is null or m.created_at<p_end)
       and not exists (
         select 1 from public.user_memories forgotten
@@ -24,12 +27,12 @@ language sql stable security definer set search_path='' as $$
           and (forgotten.coach_id=p_coach or forgotten.coach_id is null)
           and (m.id=original.id or m.request_id=original.request_id or lower(trim(m.content))=lower(trim(original.content))))
   )
-  select m.id,m.conversation_id,m.sequence,m.role,m.content,m.created_at
+  select m.id,m.conversation_id,m.sequence,m.role,m.content,m.created_at,m.request_id,m.coach_source_proof
   from matches m where relevance>0 or not exists (select 1 from terms)
   order by relevance desc,m.sequence desc limit 9 offset greatest(0,p_offset)
 $$;
 create function public.coach_recall(p_coach text,p_terms text[],p_start timestamptz,p_end timestamptz,p_exclude uuid,p_offset integer)
-returns table(id uuid,conversation_id uuid,sequence bigint,role text,content text,created_at timestamptz)
+returns table(id uuid,conversation_id uuid,sequence bigint,role text,content text,created_at timestamptz,request_id uuid,coach_source_proof text)
 language sql stable security invoker set search_path='' as $$
  select * from planner_private.coach_recall(p_coach,p_terms,p_start,p_end,p_exclude,p_offset)
 $$;

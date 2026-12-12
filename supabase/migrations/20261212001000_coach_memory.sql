@@ -43,3 +43,14 @@ begin
   execute body;
 end $migration$;
 notify pgrst,'reload schema';
+
+-- Apply effective dates inside PostgreSQL, before PostgREST's page size.
+create function public.coach_context_memories(p_coach text,p_start timestamptz,p_end timestamptz)
+returns setof public.user_memories language sql stable security invoker set search_path='' as $$
+  select m.* from planner_private.coach_memory_list(p_coach) m where m.effective_from<p_end
+    and (m.effective_until is null or m.effective_until>p_start)
+  order by (m.temporality='temporary') desc,(m.coach_id=p_coach) desc nulls last,
+    (m.kind<>'inference') desc,m.updated_at desc,m.id limit 200
+$$;
+revoke all on function public.coach_context_memories(text,timestamptz,timestamptz) from public,anon;
+grant execute on function public.coach_context_memories(text,timestamptz,timestamptz) to authenticated;

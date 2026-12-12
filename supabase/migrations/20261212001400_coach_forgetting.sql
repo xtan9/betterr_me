@@ -4,13 +4,7 @@ create function planner_private.coach_forget_rules(p_coach text)
 returns table(content text) language sql stable security definer set search_path='' as $$
   select distinct m.content from public.user_memories m where m.user_id=(select auth.uid())
     and p_coach in ('training','planning') and (m.coach_id=p_coach or m.coach_id is null) and m.status='deleted'
-  union
-  select distinct s.content from public.user_memories m join public.assistant_messages s
-    on s.id=m.source_message_id and s.user_id=m.user_id
-    join public.assistant_conversations c on c.id=s.conversation_id and c.user_id=m.user_id and c.coach_id=p_coach
-    where m.user_id=(select auth.uid()) and s.role='user' and p_coach in ('training','planning')
-      and (m.coach_id=p_coach or m.coach_id is null) and m.status='deleted'
-      and m.key not like 'forgotten-topic:%'
+
 $$;
 create function public.coach_forget_rules(p_coach text,p_offset integer)
 returns table(content text) language sql stable security invoker set search_path='' as $$
@@ -35,10 +29,13 @@ begin
         or length(trim(p_output->'ui'->>'forgetSubject')) not between 1 and 1000 then return jsonb_build_object('status','invalid'); end if;
       insert into public.user_memories(user_id,coach_id,kind,key,content,confidence,temporality,status,source_message_id,updated_at)
         values(owner_id,c.coach_id,'fact','forgotten-topic:'||p_id,trim(p_output->'ui'->>'forgetSubject'),1,'durable','deleted',t.source_message_id,clock_timestamp());
-      p_output:=p_output #- '{ui,forgetSubject}';
+      update public.user_memories m set status='deleted',updated_at=clock_timestamp() where m.user_id=owner_id
+        and (m.coach_id=c.coach_id or m.coach_id is null) and m.status='active'
+        and m.id in (select id::uuid from jsonb_array_elements_text(p_output->'ui'->'forgetIds') id);
+      p_output:=(p_output #- '{ui,forgetSubject}') #- '{ui,forgetIds}';
     end if;
   $guard$||marker);
-  body:=replace(body,'''ui'',p_output->''ui'',''proposal''','''ui'',(p_output->''ui'')-''memoryVersion''-''allowCoachRecall'',''proposal''');
+  body:=replace(body,'''ui'',p_output->''ui'',''proposal''','''ui'',(p_output->''ui'')-''memoryVersion''-''sourceProof''-''allowCoachRecall'',''proposal''');
   execute body;
   body:=pg_get_functiondef('planner_private.assistant_begin_turn(uuid,uuid,boolean,text,jsonb,text)'::regprocedure);
   if strpos(body,'return result;')=0 then raise exception 'Missing prepared turn return'; end if;
@@ -46,6 +43,10 @@ begin
     if result->>'status'='prepared' and p_coach_id is not null then
       result:=result||jsonb_build_object('memoryVersion',(select max(m.updated_at) from public.user_memories m
         where m.user_id=owner_id and (m.coach_id=p_coach_id or m.coach_id is null)));
+      result:=result||jsonb_build_object('replyProofs',coalesce((select jsonb_agg(jsonb_build_object(
+        'request',x.request_id,'proof',x.coach_source_proof) order by x.sequence) filter(where x.role='assistant')
+        from (select m.role,m.request_id,m.coach_source_proof,m.sequence from public.assistant_messages m
+          where m.user_id=owner_id and m.conversation_id=p_conversation_id order by m.sequence desc limit 40) x),'[]'::jsonb));
     end if;
     return result;$version$);
   execute body;

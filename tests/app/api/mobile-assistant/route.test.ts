@@ -23,7 +23,7 @@ beforeEach(()=>{
   if(name==='assistant_begin_turn')return {data:{status:'prepared',messages:args.p_messages},error:null};
   if(name==='coach_forget_rules')return {data:[],error:null};
   if(name==='coach_recall')return {data:[],error:null};
-  if(name==='coach_memory_list')return {data:[{id:'61300000-0000-4000-8000-000000000017',coach_id:args.p_coach,key:'session_length',kind:'preference',content:'Forty minutes on weekdays',temporality:'durable',confidence:1,updated_at:'2026-09-20'}],error:null};
+  if(name==='coach_context_memories')return {data:[{id:'61300000-0000-4000-8000-000000000017',coach_id:args.p_coach,key:'session_length',kind:'preference',content:'Forty minutes on weekdays',temporality:'durable',confidence:1,updated_at:'2026-09-20'}],error:null};
   if(name==='planner_schedule_context')return {data:{coverageComplete:true,events:[{title:'School pickup',start_date:'2026-09-21',end_date:'2026-09-21',start_time:'15:00',end_time:'15:30',is_protected:true,is_recurring:false}]},error:null};
   const output=args.p_output as {capture:{message:string};message:string;intent:string;ui:unknown;planning:null|{status:string;assumptions:string[]};missing:string[]};
   // assistant_finish_turn rejects differing reply and proposal messages.

@@ -7,7 +7,8 @@ begin
   body:=replace(body,$old$not in ('days','weeks','months')$old$,$new$not in ('days','weeks','months','today')$new$);
   body:=replace(body,$old$when 'months' then 12 when 'weeks' then 52 else 366 end$old$,$new$when 'months' then 12 when 'weeks' then 52 when 'today' then 1 else 366 end$new$);
   body:=replace(body,branch,$new$case when replacement->'validFor'->>'unit'='today' then
-    (((t.created_at at time zone coalesce(t.reference_timezone,'UTC'))::date+1)::timestamp at time zone coalesce(t.reference_timezone,'UTC'))
+    (((t.created_at at time zone coalesce((select name from pg_timezone_names where name=p_output->'ui'->>'memoryTimezone'),t.reference_timezone,'UTC'))::date+1)::timestamp at time zone coalesce((select name from pg_timezone_names where name=p_output->'ui'->>'memoryTimezone'),t.reference_timezone,'UTC'))
     when replacement->>'temporality'='temporary' then now()+$new$);
+  body:=replace(body,'-''allowCoachRecall'',''proposal''','-''allowCoachRecall''-''memoryTimezone'',''proposal''');
   execute body;
 end $migration$;

@@ -39,7 +39,7 @@ export const assistantOutput=z.object({
  memoryUpdates:z.array(memoryUpdate).max(10),
  nextActionWindow:z.object({start:z.string().datetime({offset:true}),end:z.string().datetime({offset:true}),available:z.literal(true)}).strict().nullable(),
 }).strict();
-export type Memory={scope?:'private'|'shared';id:string;kind:string;key:string;content:string;confidence:number;temporality:'durable'|'temporary';updated_at:string;effective_from?:string;effective_until:string|null};
+export type Memory={source_message_id?:string;scope?:'private'|'shared';id:string;kind:string;key:string;content:string;confidence:number;temporality:'durable'|'temporary';updated_at:string;effective_from?:string;effective_until:string|null};
 export type PlanningState={id?:string;status:'discovering'|'ready'|'drafted';horizon:z.infer<typeof horizonSchema>|null;readiness:Record<string,z.infer<typeof status>>;facts:Record<string,string>;assumptions:string[];travelMinutes?:number|null};
 
 export const emptyTaskChoices={
