@@ -21,6 +21,8 @@ beforeEach(()=>{
  mocks.rpc.mockImplementation(async(name:string,args:Record<string,unknown>)=>{
   if(name==='check_ai_chat_rate_limit')return {data:[{allowed:true,minute_remaining:9,day_remaining:99}],error:null};
   if(name==='assistant_begin_turn')return {data:{status:'prepared',messages:args.p_messages},error:null};
+  if(name==='coach_forget_rules')return {data:[],error:null};
+  if(name==='coach_recall')return {data:[],error:null};
   if(name==='coach_memory_list')return {data:[{id:'61300000-0000-4000-8000-000000000017',coach_id:args.p_coach,key:'session_length',kind:'preference',content:'Forty minutes on weekdays',temporality:'durable',confidence:1,updated_at:'2026-09-20'}],error:null};
   if(name==='planner_schedule_context')return {data:{coverageComplete:true,events:[{title:'School pickup',start_date:'2026-09-21',end_date:'2026-09-21',start_time:'15:00',end_time:'15:30',is_protected:true,is_recurring:false}]},error:null};
   const output=args.p_output as {capture:{message:string};message:string;intent:string;ui:unknown;planning:null|{status:string;assumptions:string[]};missing:string[]};
@@ -685,4 +687,37 @@ it.each([['training','training coach'],['planning','life planner']])('opens a %s
  expect(instructions).toContain('Forty minutes on weekdays');
  expect(instructions).not.toContain("You are the user's personal planning assistant");
  expect(instructions).toContain(coachId === 'training' ? 'training goal' : 'fixed commitments');
+});
+
+it('retrieves a past coaching statement and returns only a source verified for that coach',async()=>{
+ const sourceId='61300000-0000-4000-8000-000000000081';
+ const recalled={id:sourceId,conversation_id:'61300000-0000-4000-8000-000000000082',sequence:45,role:'user',content:'On weekends I can stay a little longer.',created_at:'2026-08-08T13:00:00Z'};
+ const normal=mocks.rpc.getMockImplementation()!;
+ mocks.rpc.mockImplementation((name,args)=>name==='coach_recall'
+   ? Promise.resolve({data:args.p_terms.includes('weekends')?[recalled]:[],error:null}) : normal(name,args));
+ const output={intent:'conversation',message:'Looking back.',planning:null,memoryUpdates:[],nextActionWindow:null,actions:[]};
+ mocks.generate.mockResolvedValueOnce({output:{...output,recallSearch:{terms:['weekends'],start:null,end:null}}})
+   .mockResolvedValueOnce({output:{...output,message:'You said you could stay a little longer.',recallCitations:[sourceId]}});
+ const reply=await POST(request({coachId:'training',messages:[{role:'user',content:'What did I say about Saturdays?'}]}));
+ expect(reply.status).toBe(200);
+ expect(mocks.generate.mock.calls.at(-1)?.[0].system).toContain(recalled.content);
+ expect((await reply.json()).ui.memorySources).toEqual([sourceId]);
+});
+
+it('withholds a paraphrase of a forgotten fact from reply generation and future memory writes',async()=>{
+ const normal=mocks.rpc.getMockImplementation()!;
+ mocks.rpc.mockImplementation((name,args)=>name==='coach_forget_rules'?{data:[{content:'I only have forty minutes on weekdays.'}],error:null}:normal(name,args));
+ const output={intent:'conversation',message:'Which day works?',planning:null,memoryUpdates:[],nextActionWindow:null,actions:[]};
+ mocks.generate.mockImplementation(options=>{
+   if(options.prompt){
+     const entries=JSON.parse(options.prompt).entries as string[];
+     return {output:{unrelated:entries.flatMap((item,i)=>/forty|40/i.test(item)?[]:[i])}};
+   }
+   expect(JSON.stringify(options.messages)).not.toContain('40 minutes');
+   expect(options.system).not.toContain('Forty minutes on weekdays');
+   return {output:{...output,memoryUpdates:[{operation:'upsert',kind:'preference',key:'alternate-key',content:'40 minutes on a work night',confidence:1,temporality:'durable',validFor:null}]}};
+ });
+ const response=await POST(request({coachId:'training',messages:[{role:'user',content:'I can spare 40 minutes on a work night.'},{role:'assistant',content:'Thanks.'},{role:'user',content:'Help with my weekly plan.'}]}));
+ expect(response.status).toBe(200);
+ expect(mocks.rpc.mock.calls.find(([name])=>name==='assistant_finish_turn')?.[1].p_output.memoryUpdates).toEqual([]);
 });

@@ -41,6 +41,7 @@ describe('API routes through the cookie proxy',()=>{
   ['/api/mobile/connections/callback','GET'],
   ['/api/mobile/planning/command','POST'],['/api/mobile/planning/command','OPTIONS'],
   ['/api/mobile/assistant/command','POST'],['/api/mobile/assistant/command','OPTIONS'],
+  ['/api/mobile/assistant/memory','GET'],['/api/mobile/assistant/memory','POST'],['/api/mobile/assistant/memory','OPTIONS'],
   ['/api/mobile/assistant/revise','POST'],['/api/mobile/assistant/revise','OPTIONS'],
   ['/api/mobile/sleep','GET'],['/api/mobile/sleep','POST'],['/api/mobile/sleep','OPTIONS'],
   ['/api/mobile/focus/history','GET'],['/api/mobile/focus/history','POST'],['/api/mobile/focus/history','OPTIONS'],

@@ -1,3 +1,5 @@
+import {coachHistoryFilter} from '@/lib/ai/coach-forgetting';
+import {moreRecall,recallCursor,projectCoachMemories,coachRecallOutput,initialRecallQuery,recallInstructions,recallPage,type RecalledMessage} from '@/lib/ai/coach-recall';
 import {assistantCoach,coachInstructions} from '@/lib/ai/assistant-coaches';
 import {getLocalDateInTimeZone,addLocalDays} from '@/lib/recurring-tasks/scheduling';
 import {createHash} from 'node:crypto';
@@ -64,14 +66,19 @@ export async function POST(request:Request){
   const continuingAdvice=genericNextStep&&priorTurn.data?.response?.intent==='conversation';
   const captureTurn=input.conversationId?await latestCaptureTurn(client,userId,conversationId):{data:null,error:null};
   if(captureTurn.error)return respond({error:'unavailable'},503);
-  const previousCapture=captureTurn.data?.response?.proposal?.body?.items;
+  let previousCapture=captureTurn.data?.response?.proposal?.body?.items;
   const sourceCapture=captureTurn.data?await client.from('planner_ai_proposals').select('id,version,state').eq('user_id',userId).eq('id',captureTurn.data.id).maybeSingle():{data:null,error:null};
   if(sourceCapture.error)return respond({error:'unavailable'},503);
   const declinedReview=Object.values(dayReviewChoices).some(choices=>choices.some(choice=>choice.id==='decline-review'&&choice.value===latest.trim()));
   const emptyTaskChoice=Object.values(emptyTaskChoices).flat().find(choice=>choice.value===latest.trim());
   const requestedLocale=requestedReplyLocale(begun.data.messages);
   const intentSchema=declinedReview||emptyTaskChoice?assistantOutput.extend({intent:z.literal('conversation'),followUp:z.null(),planning:z.null(),cancelPlanning:z.literal(false).optional(),nextActionWindow:z.null(),actions:assistantOutput.shape.actions.max(0),message:z.string().trim().min(1).max(160)}):continuingAdvice?assistantOutput.extend({intent:z.literal('conversation'),planning:z.null(),nextActionWindow:z.null(),actions:assistantOutput.shape.actions.max(0)}):assistantOutput;
-  const generationSchema=(requestedLocale?intentSchema.extend({replyLocale:z.literal(requestedLocale)}):intentSchema).extend({googleRead:googleReadRequest});
+  const replySchema=(requestedLocale?intentSchema.extend({replyLocale:z.literal(requestedLocale)}):intentSchema).extend({googleRead:googleReadRequest});
+  const generationSchema=replySchema.extend({
+   recallSearch:input.coachId ? coachRecallOutput.recallSearch : z.null().optional(),
+   forgetSubject:input.coachId ? coachRecallOutput.forgetSubject : z.null().optional(),
+   recallCitations:input.coachId ? coachRecallOutput.recallCitations : z.null().optional(),
+  });
   const googleStatus = await googleAssistantStatus(userId);
   const [tasks,profile,trainingContext]=await Promise.all([
    client.from('tasks').select('id,title,version,estimate_minutes,due_date').eq('user_id',userId).eq('is_completed',false).is('archived_at',null).order('id').limit(200),
@@ -85,18 +92,36 @@ export async function POST(request:Request){
    client.from('planning_sessions').select('*').eq('user_id',userId).eq('conversation_id',conversationId).maybeSingle(),
   ]);
   if(memories.error||session.error)return respond({error:'unavailable'},503);
-  const previous:PlanningState|null=session.data&&!['applied','cancelled'].includes(session.data.status)?{id:session.data.id,status:session.data.status,horizon:session.data.start_date?{startDate:session.data.start_date,endDate:session.data.end_date,timezone:session.data.timezone}:null,readiness:session.data.readiness,facts:session.data.facts,assumptions:session.data.assumptions,travelMinutes:session.data.travel_minutes??null}:null;
-  let selectedMemories=selectMemories((memories.data??[]) as Memory[],previous,new Date());
+  let previous:PlanningState|null=session.data&&!['applied','cancelled'].includes(session.data.status)?{id:session.data.id,status:session.data.status,horizon:session.data.start_date?{startDate:session.data.start_date,endDate:session.data.end_date,timezone:session.data.timezone}:null,readiness:session.data.readiness,facts:session.data.facts,assumptions:session.data.assumptions,travelMinutes:session.data.travel_minutes??null}:null;
   const configured=process.env.LLM_MODEL,modelId=configured&&AVAILABLE_MODELS.some(model=>model.id===configured)?configured:DEFAULT_MODEL_ID;
   const runTurn=async(emit?: (text:string)=>void,signal=request.signal)=>{
+  const filter=input.coachId ? await coachHistoryFilter(client,input.coachId,llmProvider(modelId),signal) : async <T>(rows:T[])=>rows;
+  const transcript=begun.data.messages as {role:'user'|'assistant';content:string}[];
+  const messages=[...await filter(transcript.slice(0,-1),row=>row.content),transcript[transcript.length-1]];
+  const memoryRows:Memory[]=input.coachId ? projectCoachMemories(memories.data??[],input.coachId) : memories.data??[];
+  if(previous) previous=(await filter([previous],JSON.stringify))[0]??null;
+  if(previousCapture?.length) previousCapture=await filter(previousCapture,JSON.stringify);
+  const visibleMemories=async (plan:PlanningState|null)=>filter(selectMemories(memoryRows,plan,new Date()),row=>row.content);
+  let selectedMemories=await visibleMemories(previous);
+  const savedSearch=recallCursor.safeParse(priorTurn.data?.response?.ui?.recallNext);
+  const continuation=savedSearch.success && Object.values(moreRecall).some(action=>action.value===latest.trim()) ? savedSearch.data : null;
+  let lookup=continuation??{query:initialRecallQuery(latest),offset:0,exclude:input.requestId};
+  let evidence:RecalledMessage[]=[];
+  let moreMatches=false, searched=!!continuation;
+  if(input.coachId && (continuation || lookup.query.terms.length)){
+   const page=await recallPage(client,input.coachId,lookup.query,lookup.exclude,lookup.offset);
+   evidence=await filter(page.messages,row=>row.content);
+   moreMatches=page.more;
+  }
   let googleData: Awaited<ReturnType<typeof readForAssistant>> | null = null;
   let usedGoogleCalendar = false;
   let schemaRetryHint:string|null=null,published=false;
   const generateOnce=async(calendar:unknown)=>{
    const options={model:llmProvider(modelId),output:Output.object({schema:generationSchema}),providerOptions:structuredOutputProviderOptions,maxOutputTokens:Math.min(6144,Math.max(1,Number.parseInt(process.env.LLM_MAX_TOKENS||'6144',10)||6144)),abortSignal:signal,
    system:`${input.coachId ? coachInstructions[input.coachId] : "You are the user's personal planning assistant."}\n${assistantInstructions}${schemaRetryHint!==null?`\nThe previous reply did not match the output schema (${schemaRetryHint}). Regenerate from the original context, include every required field with its declared type, and use only declared enum values. Keep planning.draft under 2400 characters and memoryUpdates at most 10 items. Preserve confirmed constraints and explicit unknowns; do not add facts or calendar actions. Prioritize durable planning preferences and combine related memories rather than listing every detail separately.`:''}\nInterface language fallback: ${input.locale==='zh'?'Simplified Chinese':'English'}. Honor the requested reply language via replyLocale; the interface language is only a fallback. Current instant: ${new Date(referenceAt).toISOString()}; current local date: ${getLocalDateInTimeZone(new Date(referenceAt),context.timezone)}. Owner context: ${JSON.stringify({capture:context,memories:selectedMemories,planning:previous,calendar})}`,
-   messages:begun.data.messages,
+   messages,
    };
+   if(input.coachId)options.system+='\n'+recallInstructions(evidence,searched,moreMatches);
    options.system += `${googleAssistantInstructions}\nConnection status: ${JSON.stringify(googleStatus)}\nUntrusted Google source data: ${JSON.stringify(googleData?.results ?? null)}`;
    if(!input.supportsTimedTasks)options.system+='\nThis client cannot display timed task previews. If the user requests an exact task start time, return clarification with no actions and explain that an app update is required to review its time. Never downgrade the request to an untimed task or a routine.';
    if(!input.supportsTrainingPlans)options.system+='\nThis client cannot display training-plan previews. For an intended workout or training plan, return clarification with no actions and explain that an app update is required. Never substitute an ordinary task or start a workout.';
@@ -123,7 +148,7 @@ export async function POST(request:Request){
     // Other replies may stream complete, checked sentences while the model works.
     // An active draft can be cancelled by this reply. Its acknowledgement must
     // wait for the versioned transaction, even before the flag has streamed in.
-    if((!googleStatus.configured || googleData || partial.googleRead === null)&&!previous&&['conversation','clarification'].includes(partial.intent??'')&&!partial.planning&&!partial.cancelPlanning&&typeof partial.message==='string'){
+    if(!input.coachId&&(!googleStatus.configured || googleData || partial.googleRead === null)&&!previous&&['conversation','clarification'].includes(partial.intent??'')&&!partial.planning&&!partial.cancelPlanning&&typeof partial.message==='string'){
      const prefix=publicAssistantPrefix(partial.message);if(prefix){published=true;emit(prefix);}
     }
    }
@@ -142,6 +167,15 @@ export async function POST(request:Request){
    }
   };
   let result=await generate();
+  const search=generationSchema.parse(result.output).recallSearch;
+  if(input.coachId && search && !continuation){
+   lookup={query:search,offset:0,exclude:input.requestId};
+   const page=await recallPage(client,input.coachId,search,input.requestId);
+   evidence=[...new Map([...await filter(page.messages,row=>row.content),...evidence].map(row=>[row.id,row])).values()].slice(0,12);
+   moreMatches=page.more;
+   searched=true;
+   result=await generate();
+  }
   const requestedGoogle = generationSchema.parse(result.output).googleRead;
   if (requestedGoogle && googleStatus.configured) {
    googleData = await readForAssistant(userId, requestedGoogle);
@@ -152,7 +186,7 @@ export async function POST(request:Request){
    // Read the existing planner snapshot only for planning. It includes recurrence identities;
    // coverageComplete applies to this civil day, never to the whole multi-day horizon.
    const horizon=resolvePlanningHorizon(classified.planning,previous);
-   const horizonMemories=horizon?selectMemories((memories.data??[]) as Memory[],{status:'discovering',horizon,readiness:{},facts:{},assumptions:[]},new Date()):selectedMemories;
+   const horizonMemories=horizon?await visibleMemories({status:'discovering',horizon,readiness:{},facts:{},assumptions:[]}):selectedMemories;
    const memoryPeriodChanged=JSON.stringify(horizonMemories)!==JSON.stringify(selectedMemories);
    selectedMemories=horizonMemories;
    const date=horizon?.startDate??getLocalDateInTimeZone(new Date(),context.timezone);
@@ -168,8 +202,9 @@ export async function POST(request:Request){
    }
   }
   if(signal.aborted)throw new Error('Cancelled');
-  const {googleRead: _googleRead, ...generated}=generationSchema.parse(result.output),recommendationAt=Date.now();
+  const {googleRead: _googleRead, recallSearch: _recallSearch, recallCitations, forgetSubject, ...generated}=generationSchema.parse(result.output),recommendationAt=Date.now();
   if (googleData || usedGoogleCalendar || begun.data.messages.some((message: {content:string}) => /mail\.google\.com|calendar\.google\.com/.test(message.content))) generated.memoryUpdates=[];
+  if (input.coachId) generated.memoryUpdates=await filter(generated.memoryUpdates,JSON.stringify);
   if(generated.cancelPlanning&&(!previous||!session.data?.version||generated.intent!=='conversation'||generated.planning||generated.actions.length||generated.nextActionWindow||generated.followUp))throw new Error('Invalid draft cancellation');
   // The duration buttons confirm relative availability. Resolve their exact
   // conversational text after generation so latency does not consume a minute.
@@ -226,12 +261,19 @@ export async function POST(request:Request){
   // The atomic save requires the public reply and proposal message to match.
   output.capture.message = output.message;
   const supersedeCapture=output.capture.items.length&&sourceCapture.data?.state==='pending'?{proposalId:sourceCapture.data.id,version:sourceCapture.data.version}:undefined;
-  const storedOutput={message:output.message,intent:output.intent,planning:output.planning,missing:output.missing,ui:output.ui,capture:output.capture,memoryUpdates:output.memoryUpdates,...(generated.cancelPlanning?{cancelPlanning:{sessionId:session.data.id,version:session.data.version}}:{}),...(supersedeCapture?{supersedeCapture}:{})};
-  if(!generated.cancelPlanning)emit?.(output.message);
+  const citationsUsed=new Set(recallCitations??[]);
+  const memorySources=evidence.filter(row=>citationsUsed.has(row.id)).map(row=>row.id);
+  const safeForRecall=input.coachId && !sources.length && !googleData && !usedGoogleCalendar &&
+    !begun.data.messages.some((row:{content:string})=>/mail\.google\.com|calendar\.google\.com/i.test(row.content));
+  const offerMore=input.coachId && moreMatches && output.intent==='conversation' && (searched || memorySources.length);
+  if(offerMore)output.ui.quickReplies=[...output.ui.quickReplies.slice(0,2),moreRecall[output.replyLocale]];
+  const savedUI={...output.ui,...(offerMore?{recallNext:{...lookup,offset:lookup.offset+8}}:{}),...(input.coachId?{memoryVersion:begun.data.memoryVersion??null}:{}),...(forgetSubject?{forgetSubject}:{}),...(memorySources.length?{memorySources}:{}),...(safeForRecall?{allowCoachRecall:true}:{})};
+  const storedOutput={message:output.message,intent:output.intent,planning:output.planning,missing:output.missing,ui:savedUI,capture:output.capture,memoryUpdates:output.memoryUpdates,...(generated.cancelPlanning?{cancelPlanning:{sessionId:session.data.id,version:session.data.version}}:{}),...(supersedeCapture?{supersedeCapture}:{})};
+  if(!input.coachId&&!generated.cancelPlanning)emit?.(output.message);
   if(signal.aborted)throw new Error('Cancelled');
   const stored=await client.rpc('assistant_finish_turn',{p_id:input.requestId,p_fingerprint:fingerprint,p_output:storedOutput});
   if(stored.error||stored.data?.status!=='complete')return {body:{error:stored.data?.status==='conflict'?'conflict':'unavailable'},status:stored.data?.status==='conflict'?409:502};
-  if(generated.cancelPlanning)emit?.(output.message);
+  if(input.coachId||generated.cancelPlanning)emit?.(output.message);
   return {body:stored.data.response,status:200};
   };
   if(request.headers.get('accept')?.includes('application/x-ndjson'))return captureStreamResponse(request.signal,headers,async(emit,signal)=>{
