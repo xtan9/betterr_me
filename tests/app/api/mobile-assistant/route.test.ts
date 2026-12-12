@@ -679,5 +679,8 @@ it.each([['training','training coach'],['planning','life planner']])('opens a %s
  const response=await POST(request({coachId}));
  expect(response.status).toBe(200);
  expect(mocks.rpc).toHaveBeenCalledWith('assistant_begin_turn',expect.objectContaining({p_coach_id:coachId}));
- expect(mocks.generate.mock.calls[0][0].system).toContain(role);
+ const instructions = mocks.generate.mock.calls[0][0].system;
+ expect(instructions).toContain(role);
+ expect(instructions).not.toContain("You are the user's personal planning assistant");
+ expect(instructions).toContain(coachId === 'training' ? 'training goal' : 'fixed commitments');
 });
