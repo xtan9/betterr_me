@@ -13,6 +13,7 @@ export async function updateSession(request: NextRequest) {
   const path = request.nextUrl.pathname;
   if (
     path === "/api/mobile/assistant" ||
+    path === "/api/mobile/assistant/memory" ||
     path === "/api/mobile/assistant/history" ||
     path === "/api/mobile/assistant/command" ||
     path === "/api/mobile/assistant/revise" ||
