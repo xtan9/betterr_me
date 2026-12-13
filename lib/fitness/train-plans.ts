@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { log } from '@/lib/logger';
 import { planDay, planId, planCursor, trainDayRequest, planRejectionStatus, trainPlanReceipt, trainPlanRejection, trainPlanRequest, trainingPlan, workoutPlanLink } from '@/lib/validations/train-plans';
-export const trainPlanHeaders = { 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
+export const trainPlanHeaders = { 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Workout-Targets', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
 export const trainPlanFailure = (code: string, status: number) => Response.json({ protocolVersion: 1, error: { code } }, { status, headers: trainPlanHeaders });
 export function trainPlanUnavailable(classification: 'rpc_error' | 'invalid_rpc_response' | 'unexpected_exception') {
     log.error('[train] Plan request unavailable', undefined, { classification });
@@ -48,6 +48,7 @@ export async function readTrainPlans(client: SupabaseClient, ownerId: string, qu
     day: string | null;
     id: string | null;
     after: string | null;
+    includeTargets?: boolean;
 }) {
     if (query.id !== null ? !planId.safeParse(query.id).success : !planDay.safeParse(query.day).success || query.after !== null && !planId.safeParse(query.after).success)
         return trainPlanFailure('invalid_request', 400);
@@ -65,6 +66,17 @@ export async function readTrainPlans(client: SupabaseClient, ownerId: string, qu
         const parsed = z.object({ protocolVersion: z.literal(1), ownerId: planId, plans: z.array(trainingPlan).max(100), nextCursor: planId.nullable() }).strict().safeParse(data);
         if (!parsed.success || parsed.data.ownerId !== ownerId || parsed.data.plans.some(plan => plan.ownerId !== ownerId || plan.plannedDay !== query.day))
             return trainPlanUnavailable('invalid_rpc_response');
+    }
+    if (query.includeTargets) {
+        const plans: Array<z.infer<typeof trainingPlan>> = query.id ? [data.plan] : data.plans;
+        if (plans.length) {
+            const targets = await client.rpc('read_occurrence_targets',{p_ids:plans.map(p=>p.occurrenceId)});
+            if (targets.error || !Array.isArray(targets.data)) return trainPlanUnavailable('rpc_error');
+            for (const plan of plans) {
+                const entries = targets.data.filter(t=>t.occurrenceId===plan.occurrenceId && t.templateId===plan.templateId);
+                if (entries.length) Object.assign(plan,{exerciseTargets:entries});
+            }
+        }
     }
     return Response.json(data, { headers: trainPlanHeaders });
 }

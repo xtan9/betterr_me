@@ -27,7 +27,7 @@ const recordSource=z.discriminatedUnion('kind',[
  z.object({kind:z.literal('exercise'),entries:z.array(z.string().uuid()).min(1).max(100),id:z.string().uuid(),date:z.string().date(),name:z.string().max(200)}).strict(),
  z.object({kind:z.literal('sleep'),date:z.string().date()}).strict(),
 ]);
-const requestSchema=z.object({requestId:z.string().uuid(),coachId:assistantCoach.optional(),conversationId:z.string().uuid().optional(),consent:z.literal(true),locale:z.enum(['en','zh']),supportsTimedTasks:z.literal(true).optional(),supportsTrainingPlans:z.literal(true).optional(),supportsSleepReview:z.literal(true).optional(),supportsRecordReview:z.literal(true).optional(),recordSource:recordSource.optional(),deviceTimezone:deviceTimezone.optional(),messages:z.array(z.object({role:z.enum(['user','assistant']),content:z.string().min(1).max(8000)}).strict()).min(1).max(40)}).strict().refine(value=>value.messages.at(-1)?.role==='user');
+const requestSchema=z.object({requestId:z.string().uuid(),coachId:assistantCoach.optional(),conversationId:z.string().uuid().optional(),consent:z.literal(true),locale:z.enum(['en','zh']),supportsTimedTasks:z.literal(true).optional(),supportsTrainingPlans:z.literal(true).optional(),supportsSleepReview:z.literal(true).optional(),supportsRecordReview:z.literal(true).optional(),supportsWorkoutTargets:z.literal(true).optional(),recordSource:recordSource.optional(),deviceTimezone:deviceTimezone.optional(),messages:z.array(z.object({role:z.enum(['user','assistant']),content:z.string().min(1).max(8000)}).strict()).min(1).max(40)}).strict().refine(value=>value.messages.at(-1)?.role==='user');
 const headers={'Cache-Control':'no-store','Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Allow-Methods':'POST, OPTIONS'};
 const respond=(body:unknown,status=200)=>Response.json(body,{status,headers});
 export function OPTIONS(){return new Response(null,{status:204,headers});}
@@ -103,7 +103,7 @@ export async function POST(request:Request){
   const runTurn=async(emit?: (text:string)=>void,signal=request.signal)=>{
   let googleData: Awaited<ReturnType<typeof readForAssistant>> | null = null;
   let usedGoogleCalendar = false;
-  const appReads=input.coachId ? coachAppTools(client,userId,context,input.supportsSleepReview && !previous && sourceCapture.data?.state!=='pending',input.supportsRecordReview ? {allowReview:!previous && sourceCapture.data?.state!=='pending',requestId:input.requestId,prior:priorTurn.data?.response?.ui?.recordReview,habitZone:profile.data?.timezone||context.timezone,selectedExercise:origin?.kind==='exercise'?origin:undefined}:undefined) : null;
+  const appReads=input.coachId ? coachAppTools(client,userId,context,input.supportsSleepReview && !previous && sourceCapture.data?.state!=='pending',input.supportsRecordReview ? {allowReview:!previous && sourceCapture.data?.state!=='pending',requestId:input.requestId,prior:priorTurn.data?.response?.ui?.recordReview,habitZone:profile.data?.timezone||context.timezone,selectedExercise:origin?.kind==='exercise'?origin:undefined}:undefined,input.supportsWorkoutTargets?{allowReview:!previous && sourceCapture.data?.state!=='pending',locale:input.locale,priorSources:priorTurn.data?.response?.ui?.exerciseSources}:undefined) : null;
   let schemaRetryHint:string|null=null,published=false;
   const generateOnce=async(calendar:unknown)=>{
    appReads?.resetReview();
@@ -247,7 +247,9 @@ export async function POST(request:Request){
   const sleepReview=output.intent==='conversation' && !output.planning && !output.capture.items.length && !generated.cancelPlanning
     ? appReads?.sleepReview() : undefined;
   const recordReview=output.intent==='conversation' && !output.planning && !output.capture.items.length && !generated.cancelPlanning ? appReads?.recordReview() : undefined;
-  const storedOutput={message:output.message,intent:output.intent,planning:output.planning,missing:output.missing,ui:{...(recordReview ? {quickReplies:[],recordReview} : sleepReview ? {quickReplies:[],sleepReview} : output.ui),...(origin?{recordSource:origin}:{})},capture:output.capture,memoryUpdates:output.memoryUpdates,...(generated.cancelPlanning?{cancelPlanning:{sessionId:session.data.id,version:session.data.version}}:{}),...(supersedeCapture?{supersedeCapture}:{})};
+  const exerciseSources=appReads?.workout?.sources();
+  const workoutTarget=output.intent==='conversation' && !output.planning && !output.capture.items.length && !recordReview && !sleepReview && !generated.cancelPlanning ? appReads?.workout?.review() : undefined;
+  const storedOutput={message:output.message,intent:output.intent,planning:output.planning,missing:output.missing,ui:{...(recordReview ? {quickReplies:[],recordReview} : sleepReview ? {quickReplies:[],sleepReview} : output.ui),...(exerciseSources?.length?{exerciseSources}:{}),...(workoutTarget?{workoutTarget,quickReplies:[]}:{}),...(origin?{recordSource:origin}:{})},capture:output.capture,memoryUpdates:output.memoryUpdates,...(generated.cancelPlanning?{cancelPlanning:{sessionId:session.data.id,version:session.data.version}}:{}),...(supersedeCapture?{supersedeCapture}:{})};
   if(!generated.cancelPlanning)emit?.(output.message);
   if(signal.aborted)throw new Error('Cancelled');
   const stored=await client.rpc('assistant_finish_turn',{p_id:input.requestId,p_fingerprint:fingerprint,p_output:storedOutput});

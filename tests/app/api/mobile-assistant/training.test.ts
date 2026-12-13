@@ -145,3 +145,29 @@ it.each(['named','selected'] as const)('compares working sets at the requested l
  })),comparisons:[{metric:'reps',at:{kind:'loadKg',value:20},values}]});
  expect(response.status).toBe(200);
 });
+
+it('prepares a target for the phone to confirm and attaches actual exercise-history source sets', async()=>{
+ const fixture=(await import('../../../fixtures/train-history-contract.json')).default;
+ const record={...fixture.record,ownerId:owner,current:{kind:'recorded',document:{...fixture.completion,ownerId:owner}}};
+ const rpc=mocks.rpc.getMockImplementation()!;
+ let stored:Record<string,unknown>|undefined;
+ const option={position:0,occurrenceId:id,entryId:id,exerciseId:id,templateId:id,templateVersion:'1',planVersion:{occurrenceVersion:id,taskVersion:null,eventVersion:null,seriesToken:1},overrideVersion:null,
+  day:'2026-10-29',title:'Push',name:'Barbell Bench Press',mode:'weight_reps',convention:'barbell-total',before:[]};
+ mocks.rpc.mockImplementation(async(name,args)=>{
+  if(name==='coach_target_options')return {data:[option],error:null};
+  if(name==='assistant_finish_turn')stored=args.p_output;
+  if(name==='train_history_progress')return {data:{protocolVersion:1,ownerId:owner,scope:{from:null,through:null},resolved:[],records:[record],
+   coverage:{complete:true,workoutCount:1,knownDurationCount:0,unknownDurationCount:1,knownDurationSeconds:'0',undatedWorkoutCount:0}},error:null};
+  return rpc(name,args);
+ });
+ mocks.generate.mockImplementationOnce(async options=>{
+  await options.tools.readExerciseHistory.execute({name:'杠铃卧推'});
+  await options.tools.prepareWorkoutTarget.execute({exercise:'Barbell Bench Press',sets:3,weightKg:20,reps:8});
+  return {output:{intent:'conversation',replyLocale:'zh',message:'请核对目标。',actions:[],planning:null,nextActionWindow:null,memoryUpdates:[]}};
+ });
+ const response=await POST(request({coachId:'training',supportsWorkoutTargets:true,messages:[{role:'user',content:'根据上次卧推，下次练 20 公斤 3 组各 8 次。'}]}));
+ expect(response.status).toBe(200);
+ expect(stored).toMatchObject({ui:{workoutTarget:{choices:[option],target:{sets:3,reps:8,weightKg:20}},
+  exerciseSources:[{workoutId:record.id,revision:record.revision,day:record.workoutDay,sets:[{entryId:fixture.completion.exercises[0].id,setId:fixture.completion.exercises[0].sets[0].id}]}]}});
+ expect(mocks.rpc.mock.calls.some(([name])=>name==='confirm_coach_workout_target')).toBe(false);
+});
