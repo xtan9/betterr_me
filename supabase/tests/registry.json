@@ -242,6 +242,7 @@
     "role": "constrained",
     "cleanup": "transactional"
   },
+  {"path":"coach_occurrence_targets.sql","domain":"assistant","role":"constrained","cleanup":"transactional"},
   {"path":"coach_habit_review.sql","domain":"assistant","role":"constrained","cleanup":"transactional"},
   {
     "path": "habit_week_cards.sql",

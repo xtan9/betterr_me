@@ -24,7 +24,7 @@ type Measure = ReturnType<typeof workingMeasures>[number];
 const normalize = (text:string) => text.normalize('NFKC').toLowerCase().trim().replace(/\s+/g,' ');
 
 function candidates(workouts:IndexedWorkout[], name:string|null, selected?:Selection) {
-  const found = new Map<string,{name:CapturedDefinition['name'];equipment:string;mode:string;convention:string|null;latestDay:string|null;score:number}>();
+  const found = new Map<string,{exerciseRef:string;name:CapturedDefinition['name'];equipment:string;mode:string;convention:string|null;latestDay:string|null;score:number}>();
   const query = name === null ? null : normalize(name);
   let highestScore = 0;
   for (const {record,entries} of workouts) {
@@ -36,7 +36,7 @@ function candidates(workouts:IndexedWorkout[], name:string|null, selected?:Selec
       const key = recordedVariantKey(definition);
       const previous = found.get(key);
       if (previous) previous.score = Math.max(previous.score,score);
-      else found.set(key,{name:definition.name,equipment:definition.equipment,mode:definition.mode,
+      else found.set(key,{exerciseRef:'catalogKey' in definition?definition.catalogKey:definition.reference.exerciseId,name:definition.name,equipment:definition.equipment,mode:definition.mode,
         convention:definition.convention,latestDay:record.workoutDay,score});
       highestScore = Math.max(highestScore,score);
     }
@@ -45,13 +45,13 @@ function candidates(workouts:IndexedWorkout[], name:string|null, selected?:Selec
   return [...found.entries()].filter(([,variant])=>variant.score===highestScore).map(([key,variant])=>{
     const name = typeof variant.name==='string' ? variant.name.slice(0,150) : {en:variant.name.en.slice(0,150),zh:variant.name.zh.slice(0,150)};
     const variantKey = createHash('sha256').update(key).digest('hex');
-    return {key,choice:{variantKey,name,equipment:variant.equipment,mode:variant.mode,convention:variant.convention,latestDay:variant.latestDay}};
+    return {key,choice:{variantKey,exerciseRef:variant.exerciseRef,name,equipment:variant.equipment,mode:variant.mode,convention:variant.convention,latestDay:variant.latestDay}};
   });
 }
 
 function workoutObservation({record,entries}:IndexedWorkout, key:string, loadKg?:number, selectedEntries?:string[]) {
   const sets:Array<Performed & {entryId:string;setId:string}> = [];
-  const best = new Map<string,Measure>();
+  const best = new Map<string,Measure & {entryId:string;setId:string}>();
   let setCount = 0;
   let workingSetCount = 0;
   for (const entry of entries) {
@@ -65,7 +65,7 @@ function workoutObservation({record,entries}:IndexedWorkout, key:string, loadKg?
       if (entry.definition.convention===null) continue;
       for (const measure of workingMeasures(performed)) {
         const id = JSON.stringify([measure.metric,measure.at]);
-        if (!best.has(id) || best.get(id)!.value < measure.value) best.set(id,measure);
+        if (!best.has(id) || best.get(id)!.value < measure.value) best.set(id,{...measure,entryId:entry.id,setId:set.id});
       }
     }
   }
@@ -82,7 +82,8 @@ function compare(observations:ReturnType<typeof workoutObservation>[]) {
   return {comparisons:shared.slice(0,20),moreComparisons:shared.length>20};
 }
 
-function summarize(records:HistoryRecord[], input:Input, selected?:Selection) {
+export type ExerciseHistoryPage = {exercise:{name:CapturedDefinition['name'];variantKey:string;exerciseRef:string};sessions: {workoutId:string;revision:string;day:string|null;sets:{entryId:string;setId:string}[]}[]};
+function summarize(records:HistoryRecord[], input:Input, selected?:Selection, collect?:(page:ExerciseHistoryPage)=>void) {
   // The authority orders by civil day, full-precision instant and ID. Slicing at
   // the selected identity preserves that order for multiple workouts on one day.
   const anchorIndex = input.name === null ? records.findIndex(record=>record.id===selected?.id && record.state==='alive') : 0;
@@ -116,18 +117,28 @@ function summarize(records:HistoryRecord[], input:Input, selected?:Selection) {
     if (observations.length>limit) break;
   }
   const page = observations.slice(0,limit);
+  const sessions=page.map(row=>row.session);
+  const comparison = compare(page);
+  collect?.({exercise:choice.choice,sessions:page.map(({session,best})=>{
+    const winners = comparison.comparisons.flatMap(({metric,at})=>{
+      const set=best.get(JSON.stringify([metric,at]));
+      return set?[{entryId:set.entryId,setId:set.setId}]:[];
+    });
+    const sets=new Map([...winners,...session.sets].map(set=>[set.setId,{entryId:set.entryId,setId:set.setId}]));
+    return {...session,sets:[...sets.values()]};
+  })});
   return {status:'complete',exercise:choice.choice,selectedWorkoutId:input.name===null ? selected?.id : undefined,
     incomplete,nextBeforeWorkoutId:observations.length>limit ? page[page.length-1].session.workoutId : null,
-    sessions:page.map(row=>row.session),...compare(page)};
+    sessions,...comparison};
 }
 
-export function exerciseHistoryReader(client:SupabaseClient, owner:string, selected?:Selection) {
+export function exerciseHistoryReader(client:SupabaseClient, owner:string, selected?:Selection, collect?:(page:ExerciseHistoryPage)=>void) {
   // A clarification or a second load query in the same turn uses the same revisions.
   let snapshot:ReturnType<typeof readCurrentProgress> | undefined;
   return async (input:Input) => {
     if (input.name===null && !selected) return {status:'selection-unavailable'};
     snapshot ??= readCurrentProgress(client,owner);
     const history = await snapshot;
-    return history ? summarize(history.records,input,selected) : {status:'unavailable'};
+    return history ? summarize(history.records,input,selected,collect) : {status:'unavailable'};
   };
 }

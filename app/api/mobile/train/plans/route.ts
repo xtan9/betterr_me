@@ -6,7 +6,7 @@ export async function GET(request: Request) { try {
     if (!auth)
         return trainPlanFailure('unauthenticated', 401);
     const url = new URL(request.url);
-    return await readTrainPlans(auth.client, auth.userId, { day: url.searchParams.get('date'), id: null, after: url.searchParams.get('after') });
+    return await readTrainPlans(auth.client, auth.userId, { day: url.searchParams.get('date'), id: null, after: url.searchParams.get('after'), includeTargets:request.headers.get('X-Workout-Targets')==='1' });
 }
 catch {
     return trainPlanUnavailable('unexpected_exception');

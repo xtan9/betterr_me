@@ -16,10 +16,10 @@ function workout(id:number,entries:ReturnType<typeof entry>[],day='2026-10-24') 
   return {...fixture.record,id:workoutId,workoutDay:day,order:{day,id:workoutId,instant:fixture.record.order.instant},
     current:{kind:'recorded',document:{...fixture.completion,id:workoutId,time:{...fixture.completion.time,workoutDay:day},exercises:entries}}};
 }
-function setup(records:unknown[],selected?:{id:string;entries:string[]},ownerId=owner) {
+function setup(records:unknown[],selected?:{id:string;entries:string[]},ownerId=owner, collect?:Parameters<typeof exerciseHistoryReader>[3]) {
   const rpc=vi.fn().mockResolvedValue({error:null,data:{protocolVersion:1,ownerId:owner,scope:{from:null,through:null},resolved:[],records,
     coverage:{complete:true,workoutCount:records.length,knownDurationCount:0,unknownDurationCount:records.length,knownDurationSeconds:'0',undatedWorkoutCount:0}}});
-  return {read:exerciseHistoryReader({rpc} as unknown as SupabaseClient,ownerId,selected),rpc};
+  return {read:exerciseHistoryReader({rpc} as unknown as SupabaseClient,ownerId,selected,collect),rpc};
 }
 it('uses the selected entry and exact workout ordering, groups earlier repeated entries and keeps set kinds',async()=>{
   const newer=workout(5,[entry(55,bench,[work(20,20)])]);
@@ -51,9 +51,11 @@ it('returns matching sessions beyond the recent workout list and compares all se
   const records=[workout(25,[entry(95,bench,Array.from({length:21},(_,i)=>work(20,i+1)))]),
     ...Array.from({length:22},(_,i)=>({...noise,id:uuid(24-i),order:{...noise.order,id:uuid(24-i)},current:{...noise.current,document:{...noise.current.document,id:uuid(24-i)}}})),
     workout(1,[entry(10,bench,[work(20,2)])])];
-  expect(await setup(records).read({name:'  bEnch  ',limit:2,loadKg:20})).toMatchObject({
+  const collect=vi.fn();
+  expect(await setup(records,undefined,owner,collect).read({name:'  bEnch  ',limit:2,loadKg:20})).toMatchObject({
     sessions:[{moreSets:true,workingSetCount:21},{moreSets:false,workingSetCount:1}],
     comparisons:expect.arrayContaining([{metric:'reps',at:{kind:'loadKg',value:20},values:[21,2]}])});
+  expect(collect.mock.calls[0][0].sessions[0].sets).toContainEqual({entryId:uuid(95),setId:uuid(9520)});
   expect(await setup(records).read({name:'杠铃卧推',loadKg:30})).toMatchObject({status:'complete',sessions:[]});
   expect(await setup(records).read({name:'跑步'})).toMatchObject({status:'not-found'});
   expect(exerciseHistoryInput.safeParse({name:'跑步',limit:6}).success).toBe(false);

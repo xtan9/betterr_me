@@ -9,7 +9,7 @@ export async function GET(request: Request, { params }: {
     const auth = await authenticateNativeRequest(request);
     if (!auth)
         return trainPlanFailure('unauthenticated', 401);
-    return await readTrainPlans(auth.client, auth.userId, { day: null, id: (await params).id, after: null });
+    return await readTrainPlans(auth.client, auth.userId, { day: null, id: (await params).id, after: null, includeTargets: request.headers.get('X-Workout-Targets')==='1' });
 }
 catch {
     return trainPlanUnavailable('unexpected_exception');

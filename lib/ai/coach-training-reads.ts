@@ -6,7 +6,7 @@ import { readTemplates } from '@/lib/fitness/template-read';
 import { historyCursor, historyDay, historyId, type HistoryRecord } from '@/lib/validations/train-history';
 import { recordedTime } from '@/lib/validations/workout-recording';
 import type { TemplateRead } from '@/lib/validations/train-templates';
-import { exerciseHistoryInput, exerciseHistoryReader } from './coach-exercise-history';
+import { exerciseHistoryInput, exerciseHistoryReader, type ExerciseHistoryPage } from './coach-exercise-history';
 import { WorkoutsDB } from '@/lib/db/workouts';
 import type { ToolSet } from 'ai';
 
@@ -56,8 +56,8 @@ function workoutDetails(record: HistoryRecord, offset: number, selected?:string[
   return {status:'complete',...workoutSummary(record),exercises,moreExercises:offset+10<count};
 }
 
-export function coachTrainingReads(client: SupabaseClient, owner: string, read: GuardedRead, selectedExercise?:{id:string;entries:string[]}) {
-  const exerciseHistory = exerciseHistoryReader(client,owner,selectedExercise);
+export function coachTrainingReads(client: SupabaseClient, owner: string, read: GuardedRead, selectedExercise?:{id:string;entries:string[]}, collect?:(page:ExerciseHistoryPage)=>void) {
+  const exerciseHistory = exerciseHistoryReader(client,owner,selectedExercise,collect);
   return {
     readExerciseHistory: {
       description:'Find a recorded exercise by name or use the selected exercise (name null). Compare the latest sessions, newest first. With a selection the first session is the anchor, followed only by earlier sessions. For choose-exercise ask which variant before retrying. Report dates, individual sets and the recorded convention. A null convention supports reporting individual measurements only. A null day is unknown. Comparisons are best working sets at the same condition; values align with sessions and null means no comparable set. If incomplete, older records may lack a usable definition. Do not infer progress from different loads or missing sets.',
