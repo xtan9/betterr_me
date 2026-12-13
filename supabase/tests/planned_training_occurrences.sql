@@ -6,7 +6,8 @@ select set_config('request.jwt.claims','{"sub":"64100000-0000-0000-0000-00000000
 set local role authenticated;
 do $$
 declare request jsonb; result jsonb; item jsonb; sibling jsonb; preview jsonb;
-  once_id uuid; recurring_id uuid; old_id uuid; once_occurrence uuid;
+  before_count integer;
+ once_id uuid; recurring_id uuid; old_id uuid; once_occurrence uuid;
 begin
  request:=jsonb_build_object('operation','create','operationId',gen_random_uuid(),'title','Strength plan',
    'activityKind','training','repeatMode','once','date','2090-03-13','startTime','09:00','endTime','10:00',
@@ -14,6 +15,14 @@ begin
  result:=public.planner_routine_command(request);
  if result->>'status' is distinct from 'complete' then raise exception 'training create rejected: %',result; end if;
  once_id:=(result->>'seriesId')::uuid;
+ select count(*) into before_count from public.recurring_task_occurrences;
+ if not (public.coach_day_records('2090-03-13','training')->'records' @> '[{"title":"Strength plan"}]'::jsonb)
+   or not (public.coach_day_records('2090-03-13','routines')->'records' @> '[{"title":"Strength plan"}]'::jsonb)
+   or not (public.coach_day_records('2090-03-13','calendar')->'events' @> '[{"title":"Strength plan"}]'::jsonb)
+   then raise exception 'Coach lost planned occurrence'; end if;
+ perform public.coach_day_records('2091-03-13','training');
+ perform public.coach_day_records('2091-03-13','routines');
+ if (select count(*) from public.recurring_task_occurrences)<>before_count then raise exception 'Coach read materialized occurrences'; end if;
  if public.planner_routine_command(request)->>'status' is distinct from 'already-applied' then raise exception 'retry lost identity'; end if;
  if public.planner_routine_command(request||'{"repeatMode":"recurring"}')->>'status' is distinct from 'conflict' then raise exception 'retry changed repeat mode'; end if;
  select r into item from jsonb_array_elements(public.planner_routine_snapshot_v2('2090-03-13')->'rows') r where r->'series'->>'id'=once_id::text;
@@ -57,6 +66,9 @@ begin
  old_id:=(result->>'seriesId')::uuid;
  if result->>'status' is distinct from 'complete' or not exists(select 1 from public.planner_routine_schedules where series_id=old_id and activity_kind='routine' and repeat_mode='recurring' and not is_protected) then raise exception 'old client changed'; end if;
  perform set_config('request.jwt.claims','{"sub":"64100000-0000-0000-0000-000000000002","role":"authenticated"}',true);
+ if public.coach_day_records('2090-03-13','training')->'records' is distinct from '[]'::jsonb
+   or public.coach_day_records('2090-03-13','calendar')->'events' is distinct from '[]'::jsonb
+   then raise exception 'Coach reads must stay owner scoped'; end if;
  if public.planner_command(request)->>'status' not in ('not-found','invalid') or exists(select 1 from public.planner_command_receipts) or jsonb_array_length(public.planner_routine_snapshot_v2('2090-03-13')->'rows')<>0
    or jsonb_array_length(public.planner_routine_series_snapshot_v2()->'rows')<>0 then raise exception 'cross-owner plan access: %, %, %',public.planner_command(request), public.planner_routine_snapshot_v2('2090-03-13'),public.planner_routine_series_snapshot_v2(); end if;
 end $$;

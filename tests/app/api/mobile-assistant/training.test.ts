@@ -94,3 +94,20 @@ it('does not select a template that Train cannot start',async()=>{
  const response=await POST(request());expect(response.status).toBe(200);const body=await response.json();
  expect(body.intent).toBe('clarification');expect(body.proposal.body.items).toEqual([]);expect(mocks.generate.mock.calls[0][0].system).not.toContain('Unusable template');
 });
+
+it('reads verified performed sets before proposing a separate training occurrence',async()=>{
+ const fixture=(await import('../../../fixtures/train-history-contract.json')).default;
+ const record={...fixture.record,ownerId:owner,current:{kind:'recorded',document:{...fixture.completion,ownerId:owner}}};
+ const rpc=mocks.rpc.getMockImplementation()!;
+ mocks.rpc.mockImplementation((name,args)=>name==='list_train_history'?Promise.resolve({data:{protocolVersion:1,ownerId:owner,records:[record],nextCursor:null},error:null})
+  :name==='read_train_history_record'?Promise.resolve({data:{protocolVersion:1,record},error:null}):rpc(name,args));
+ mocks.generate.mockImplementationOnce(async options=>{
+  const history=await options.tools.readWorkoutHistory.execute({before:null});
+  const details=await options.tools.readWorkout.execute({id:history.records[0].id});
+  expect(details.exercises[0]).toMatchObject({name:{en:'Barbell Bench Press'},sets:[{weightKg:0.123,reps:5,kind:'working'}]});
+  return {output:{intent:'capture',replyLocale:'en',message:'Review the training plan.',actions:[action()],planning:null,nextActionWindow:null,memoryUpdates:[]}};
+ });
+ const response=await POST(request({coachId:'training',messages:[{role:'user',content:'Look at my last session and plan another training day.'}]}));
+ expect(response.status).toBe(200);
+ expect((await response.json()).proposal.body.items).toEqual([expect.objectContaining({kind:'training-create'})]);
+});

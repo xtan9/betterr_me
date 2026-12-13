@@ -12,3 +12,19 @@ Persist one owner-private proposal per request UUID with a request fingerprint, 
 
 Apply backend schema and native endpoint before client rollout; roll clients back first and retain proposal receipts/history. Verify malformed output, ownership, stale proposals, parent-child relationships, duplicates, all-or-nothing failure, interrupted requests, service loss/limits, bilingual copy and AI-off/manual operation. Live-gateway, hosted rollout and physical-device evidence must be reported separately from controlled-provider/local tests.
 Native JWT route policy: `/api/mobile/assistant` deliberately accepts only a verified Supabase user bearer token through `authenticateNativeRequest`; it does not opt into the web cookie, API-key, MCP or admin credential fallback chain. The authentication route-contract exception names this exact endpoint; behavior tests verify rejection of invalid identity and use of an owner-scoped public client.
+
+
+## Current mobile Coach capabilities
+
+The Training Coach and Life Planner share the authenticated mobile Assistant API. Both can request the following records when a conversation needs them. The web chat and MCP registries have separate contracts.
+
+| App area | What a Coach can read | Changes available in chat |
+| --- | --- | --- |
+| Tasks and priorities | Unfinished task context, open task title search and ordered priorities for a date | Preview task creation, including a timed task, and edits to a task’s title, estimate or due date. Guided planning handles supported priority and calendar changes. |
+| Calendar and routines | A day’s BetterRMe events, recurring reservations and routine occurrences, including anytime and period placement. Connected Google calendars use their existing read path. | Preview a recurring timed routine or supported calendar plan. |
+| Train | Recent saved workouts, performed sets, workout template targets and the training occurrences scheduled for a day | Preview a one-off training occurrence and optionally attach an eligible template. The Train screens handle saving templates, logging sets, completing a session and correcting history. |
+| Sleep | Saved recurring bedtime, wake time, timezone and effective date | A requested recurring schedule change opens the Sleep editor with the proposed clocks and, for changes to an existing schedule, the requested effective date. The user reviews, handles any conflicts and saves. |
+| Focus and App Limits | Synced completed Focus sessions, recorded focus time and dated App Limit observations | Focus and Screen Time controls handle live sessions and enforcement. |
+| Device records | The iPhone holds HealthKit sleep stages, scores, overnight vitals, Watch activities and local wake/preparation records | Their device screens handle recording, source selection and permissions. |
+
+App reads use the signed-in user’s client. Results identify partial pages and unavailable sources. Chat changes use the existing versioned capture, planning or Sleep editor confirmation. Tool results stay out of long-term memory updates on that turn. Reading a training plan, focus session or sleep schedule never confirms completion of the planned activity. When adding a mobile data feature, check this table and exercise its Coach read and confirmed write paths where applicable.
