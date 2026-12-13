@@ -243,6 +243,12 @@
     "cleanup": "transactional"
   },
   {
+    "path": "habit_week_cards.sql",
+    "domain": "habits",
+    "role": "constrained",
+    "cleanup": "transactional"
+  },
+  {
     "path": "habit_graduation_lifecycle.sql",
     "domain": "habits",
     "role": "constrained",
