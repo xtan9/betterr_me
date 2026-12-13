@@ -33,14 +33,17 @@ function workoutSummary(record: HistoryRecord) {
     durationSeconds:historyNumber(workout?.duration_seconds)};
 }
 
-function workoutDetails(record: HistoryRecord, offset: number) {
+function workoutDetails(record: HistoryRecord, offset: number, selected?:string[]) {
   const current=record.current;
   if (current?.kind!=='recorded' && current?.kind!=='legacy') return {status:'unsupported'};
-  const entries=current.kind==='recorded' ? current.document.exercises : current.record.exercises;
-  const exercises=current.kind==='recorded' ? current.document.exercises.slice(offset,offset+10).map(({definition,sets})=>({
+  const recorded=current.kind==='recorded' ? current.document.exercises.filter(entry=>!selected||selected.includes(entry.id)) : [];
+  const legacy=current.kind==='legacy' ? current.record.exercises.filter(entry=>!selected||selected.includes(String(entry.id))) : [];
+  const count=recorded.length+legacy.length;
+  if(selected && !count)return {status:'not-found'};
+  const exercises=current.kind==='recorded' ? recorded.slice(offset,offset+10).map(({definition,sets})=>({
     name:definition.name, mode:definition.mode, convention:definition.convention,
     sets:sets.slice(0,20).map(set=>set.performed),setCount:sets.length,
-  })) : current.record.exercises.slice(offset,offset+10).map(raw=>{
+  })) : legacy.slice(offset,offset+10).map(raw=>{
     const entry=legacyEntry.parse(raw);
     if (entry.workout_id!==record.id || entry.exercise.id!==entry.exercise_id
       || entry.exercise.user_id!==null && entry.exercise.user_id!==record.ownerId
@@ -49,10 +52,10 @@ function workoutDetails(record: HistoryRecord, offset: number) {
     return {name:entry.exercise.name.slice(0,150),mode:entry.exercise.exercise_type,convention:null,setCount:sets.length,
       sets:sets.slice(0,20).map(legacyMeasurements)};
   });
-  return {status:'complete',...workoutSummary(record),exercises,moreExercises:offset+10<entries.length};
+  return {status:'complete',...workoutSummary(record),exercises,moreExercises:offset+10<count};
 }
 
-export function coachTrainingReads(client: SupabaseClient, owner: string, read: GuardedRead) {
+export function coachTrainingReads(client: SupabaseClient, owner: string, read: GuardedRead, selectedExercise?:{id:string;entries:string[]}) {
   return {
     readWorkoutHistory: {
       description:'List a page of recent recorded workouts, newest first. Use the returned cursor for older workouts and readWorkout for performed sets. Synced BetterRMe and imported records only.',
@@ -77,13 +80,16 @@ export function coachTrainingReads(client: SupabaseClient, owner: string, read: 
       execute:({id,offset})=>read(async()=>{
         const record=await readCurrentRecord(client,owner,id);
         if (record===null || record?.state==='deleted') return {status:'not-found'};
-        if (record) return workoutDetails(record,offset??0);
+        const selected=selectedExercise && selectedExercise.id===id?selectedExercise.entries:undefined;
+        if (record) return workoutDetails(record,offset??0,selected);
         const saved=await new WorkoutsDB(client).getWorkoutWithExercises(id,owner);
         if (!saved || saved.status!=='completed') return {status:'not-found'};
         if (saved.recordedStatus==='unsupported') return {status:'unsupported'};
+        const entries=saved.exercises.filter(entry=>!selected||selected.includes(entry.id));
+        if(selected && !entries.length)return {status:'not-found'};
         const start=offset??0;
         return {status:'complete',id,title:saved.title,startedAt:saved.started_at,durationSeconds:saved.duration_seconds,
-          moreExercises:start+10<saved.exercises.length,exercises:saved.exercises.slice(start,start+10).map(entry=>{
+          moreExercises:start+10<entries.length,exercises:entries.slice(start,start+10).map(entry=>{
             const sets=entry.sets.filter(set=>set.is_completed);
             return {name:entry.exercise.name,mode:entry.exercise.exercise_type,setCount:sets.length,
               sets:sets.slice(0,20).map(legacyMeasurements)};
