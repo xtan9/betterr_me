@@ -28,6 +28,8 @@ The Training Coach and Life Planner share the authenticated mobile Assistant API
 | Focus and App Limits | Synced completed Focus sessions, recorded focus time and dated App Limit observations | Focus and Screen Time controls handle live sessions and enforcement. |
 | Device records | The iPhone holds HealthKit sleep stages, scores, overnight vitals, Watch activities and local wake/preparation records | Their device screens handle recording, source selection and permissions. |
 
+Exercise history uses the latest three matching workouts by default and supports up to five per page. A workout cursor continues into older sessions. Starting from a selected exercise returns that session plus the requested earlier workouts. Results preserve entered set types and imported measurements. Each derived comparison identifies its working-set condition and the workout dates. Same-name variants require a choice.
+
 From a habit day, a recorded exercise session or a measured night, the user can open an editable draft with the relevant coach. A measured night shares only the text the user reviews and sends. The record reference remains scoped to its conversation and suppresses long-term memory extraction.
 
 App reads use the signed-in user’s client. Results identify partial pages and unavailable sources. Chat changes use the existing versioned capture, planning or Sleep editor confirmation. Tool results stay out of long-term memory updates on that turn. Reading a training plan, focus session or sleep schedule never confirms completion of the planned activity. When adding a mobile data feature, check this table and exercise its Coach read and confirmed write paths where applicable.

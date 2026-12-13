@@ -43,6 +43,7 @@ it('requires a choice for homonyms, keeps conditions separate, and follows a ren
   expect(await read({name:'杠铃卧推',variantKey:choices.choices[1].variantKey})).toMatchObject({sessions:[{setCount:1},{setCount:1}],
     comparisons:[{metric:'loadKg',at:{kind:'reps',value:8},values:[10,12]}]});
   expect(await read({name:'杠铃卧推',variantKey:'invalid'})).toMatchObject({status:'choose-exercise'});
+  expect(await read({name:'旧名字'})).toMatchObject({exercise:{name:'杠铃卧推',latestDay:'2026-10-24'}});
   expect(rpc).toHaveBeenCalledTimes(1);
 });
 it('returns matching sessions beyond the recent workout list and compares all sets even when display is capped',async()=>{
@@ -80,4 +81,41 @@ it('compares duration and bodyweight reps, added load and assistance with their 
     expect(await read({name:definition.name.en})).toMatchObject({sessions:[{sets:[set]},{sets:[set]}],
       comparisons:expect.arrayContaining([{metric,at:condition,values:metric==='durationSeconds'?[45,45]:[8,8]}])});
   }
+});
+it('bounds display labels and reports gaps even when asking which historical variant was intended',async()=>{
+  const long='Press '+ 'x'.repeat(2000);
+  const def=(id:number)=>({reference:{kind:'custom',exerciseId:uuid(id),ownerId:owner},name:long,equipment:'machine',mode:'weight_reps',convention:'selected-load'});
+  const record=workout(5,[entry(50,def(10),[work(20,8)]),entry(51,def(11),[work(15,8)])]);
+  const {read}=setup([record,{...workout(4,[]),current:{kind:'unsupported',document:{version:999}}}]);
+  const result=await read({name:'Press'});
+  expect(result).toMatchObject({status:'choose-exercise',incomplete:true,choices:[{name:long.slice(0,150)},{name:long.slice(0,150)}]});
+  if (!('choices' in result && result.choices)) throw new Error('missing choices');
+  expect(await read({name:'Press',variantKey:result.choices[0].variantKey})).toMatchObject({status:'complete',exercise:{name:long.slice(0,150)},incomplete:true});
+});
+it('preserves mixed imported set fields and distance workouts without assigning a comparison convention',async()=>{
+  const makeLegacy=(n:number,mode:string,sets:object[])=>{
+    const row=workout(n,[]), id=uuid(n*10);
+    const exercise={id:uuid(700),user_id:owner,name:'Carry',equipment:'other',exercise_type:mode};
+    return {...row,current:{kind:'legacy',record:{workout:{id:row.id,user_id:owner},exercises:[{
+      id,workout_id:row.id,exercise_id:exercise.id,exercise,
+      sets:sets.map((values,i)=>({id:uuid(n*100+i),workout_exercise_id:id,set_type:'normal',is_completed:true,...values})),
+    }]}}};
+  };
+  const mixed=makeLegacy(5,'weight_reps',[{weight_kg:'20',reps:'5',distance_meters:'1609.344',rpe:'9.5'},{duration_seconds:'30'},{distance_meters:'50'}]);
+  expect(await setup([mixed]).read({name:'Carry'})).toMatchObject({incomplete:false,comparisons:[],sessions:[{setCount:3,sets:[
+    {weightKg:20,reps:5,distanceMeters:1609.344,rpe:9.5},{durationSeconds:30},{distanceMeters:50},
+  ]}]});
+  const distance=makeLegacy(4,'weight_distance',[{weight_kg:'20',distance_meters:'80'}]);
+  expect(await setup([distance]).read({name:'Carry',loadKg:20})).toMatchObject({incomplete:false,comparisons:[],sessions:[{sets:[{weightKg:20,distanceMeters:80}]}]});
+});
+it('continues from the last returned workout and keeps a selected exercise anchored on later pages',async()=>{
+  const records=[9,8,7,6,5,4,3,2].map(n=>workout(n,[entry(n*10,bench,[work(20,n)])]));
+  const anchor=records[1];
+  const {read}=setup(records,{id:anchor.id,entries:[uuid(80)]});
+  const first=await read({name:null,limit:2});
+  expect(first).toMatchObject({sessions:[{workoutId:uuid(8)},{workoutId:uuid(7)},{workoutId:uuid(6)}],nextBeforeWorkoutId:uuid(6)});
+  const page=await read({name:null,limit:2,beforeWorkoutId:uuid(6)});
+  expect(page).toMatchObject({sessions:[{workoutId:uuid(8)},{workoutId:uuid(5)},{workoutId:uuid(4)}],nextBeforeWorkoutId:uuid(4)});
+  expect(await read({name:null,beforeWorkoutId:uuid(9)})).toMatchObject({status:'cursor-unavailable'});
+  expect(await read({name:'杠铃卧推',beforeWorkoutId:uuid(2)})).toMatchObject({sessions:[],nextBeforeWorkoutId:null});
 });
