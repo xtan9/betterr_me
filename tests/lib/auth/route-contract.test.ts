@@ -39,6 +39,7 @@ const deliberateAuthExceptions: Record<string, string> = {
   "mobile/focus/app-limits/continuations/context/route.ts": "authenticateNativeRequest verifies bearer owner; owner RLS current journal versions only, no cookie fallback",
   "mobile/focus/app-limits/history/route.ts": "authenticateNativeRequest verifies bearer owner; sanitized immutable native journal commands and owner RLS history, no cookie fallback",
   "mobile/focus/history/route.ts": "authenticateNativeRequest verifies native bearer owner; owner RLS history and private transactional immutable receipts, no cookie fallback",
+  "mobile/habits/lifecycle/route.ts": "authenticateNativeRequest verifies native bearer owner for shared graduation suggestions and owner-scoped habit commands",
   "mobile/sleep/route.ts": "authenticateNativeRequest verifies native bearer owner; owner RLS reads and service-only atomic sleep commands after fresh calendar conflict verification",
   "mobile/connections/route.ts": "authenticateNativeRequest verifies native bearer owner before server-only encrypted Google storage; no cookie fallback",
   "mobile/connections/callback/route.ts": "public redirect-only OAuth callback, fixed native destination; no token exchange or mutation until native bearer and one-time state verification",
