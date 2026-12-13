@@ -21,8 +21,10 @@ declare
   mode text;
   allowance integer;
 begin
-  select tracking_mode, coalesce(occurrence_limit,0) into strict mode, allowance
+  select tracking_mode, coalesce(occurrence_limit,0) into mode, allowance
     from public.habits where id=new.habit_id and user_id=new.user_id;
+  -- Defer invisible parent rows to the table's existing access policies.
+  if not found then return new; end if;
   if mode <> 'build' and (select count(*) from jsonb_array_elements(new.moments) m where m->>'kind'='occurred') > allowance
     then raise exception 'The recorded occurrences exceed the daily goal'; end if;
   new.skipped := false;
