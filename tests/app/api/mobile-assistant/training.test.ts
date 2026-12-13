@@ -111,3 +111,37 @@ it('reads verified performed sets before proposing a separate training occurrenc
  expect(response.status).toBe(200);
  expect((await response.json()).proposal.body.items).toEqual([expect.objectContaining({kind:'training-create'})]);
 });
+
+it.each(['named','selected'] as const)('compares working sets at the requested load via the %s Coach entry point', async source => {
+ const fixture = (await import('../../../fixtures/train-history-contract.json')).default;
+ const records = [8, 6, 4].map((reps, index) => {
+  const workoutId = '44444444-4444-4444-8444-44444444444' + index;
+  const day = '2026-10-' + (24 - index);
+  const doc = structuredClone(fixture.completion);
+  Object.assign(doc, {id:workoutId,ownerId:owner});
+  Object.assign(doc.time, {workoutDay:day});
+  doc.exercises = doc.exercises.slice(0,1);
+  Object.assign(doc.exercises[0].sets[0].performed, {weightKg:20,reps});
+  return {...fixture.record,id:workoutId,ownerId:owner,workoutDay:day,order:{...fixture.record.order,day,id:workoutId},current:{kind:'recorded',document:doc}};
+ });
+ const rpc = mocks.rpc.getMockImplementation()!;
+ mocks.rpc.mockImplementation((name,args)=>name==='train_history_progress' ? Promise.resolve({data:{
+  protocolVersion:1,ownerId:owner,scope:{from:null,through:null},records,resolved:[],
+  coverage:{complete:true,workoutCount:3,knownDurationCount:0,unknownDurationCount:3,knownDurationSeconds:'0',undatedWorkoutCount:0},
+ },error:null}):rpc(name,args));
+ let result;
+ mocks.generate.mockImplementationOnce(async options=>{
+  result = await options.tools.readExerciseHistory.execute({name:source==='named'?'杠铃卧推':null,loadKg:20,limit:source==='named'?2:1});
+  return {output:{intent:'conversation',replyLocale:'zh',message:source==='named'?'20 公斤最近两次的正式组分别是 8 次和 6 次。':'这场 6 次，前一场 4 次。',actions:[],planning:null,nextActionWindow:null,memoryUpdates:[]}};
+ });
+ const anchor=source==='named'?0:1;
+ const recordSource={kind:'exercise',id:records[1].id,date:records[1].workoutDay,name:'杠铃卧推',entries:[records[1].current.document.exercises[0].id]};
+ const response=await POST(request({coachId:'training',...(source==='selected' && {supportsRecordReview:true,recordSource}),
+  messages:[{role:'user',content:source==='named'?'比较最近两次 20 公斤杠铃卧推。':'和上次比怎么样？'}]}));
+ const expected=records.slice(anchor,anchor+2);
+ const values=source==='named'?[8,6]:[6,4];
+ expect(result).toMatchObject({status:'complete',sessions:expected.map((row,index)=>({
+  workoutId:row.id,day:row.workoutDay,sets:[{weightKg:20,reps:values[index]}],
+ })),comparisons:[{metric:'reps',at:{kind:'loadKg',value:20},values}]});
+ expect(response.status).toBe(200);
+});
