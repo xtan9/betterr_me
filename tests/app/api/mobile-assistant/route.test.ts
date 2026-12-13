@@ -798,3 +798,23 @@ it('preserves a selected habit day in a sourced conversation while suppressing m
  expect((await response.json()).ui.recordSource).toEqual(origin);
  expect(mocks.rpc.mock.calls.find(([name])=>name==='assistant_finish_turn')?.[1]).toMatchObject({p_output:{memoryUpdates:[]}});
 });
+
+it('looks up and prepares a specific resisted urge without completing the habit',async()=>{
+ const habitId='61300000-0000-0000-0000-000000000007';
+ const row={id:habitId,name:'Tea',tracking_mode:'quit',tracking_start:'2026-01-01',created_at:'2026-01-01T08:00:00Z',occurrence_limit:null};
+ const from=mocks.from.getMockImplementation()!;
+ mocks.from.mockImplementation((table:string)=>{
+  if(table!=='habits' && table!=='habit_logs')return from(table);
+  const q={select:()=>q,is:()=>q,eq:()=>q,ilike:()=>q,order:()=>q,limit:async()=>({data:[row],error:null}),maybeSingle:async()=>({data:table==='habits'?row:null,error:null})};
+  return q as ReturnType<typeof from>;
+ });
+ mocks.generate.mockImplementationOnce(async options=>{
+  await options.tools.findHabits.execute({name:'Tea'});
+  expect(await options.tools.prepareHabitEntry.execute({habitId,date:'2026-09-21',action:'avoided',revisePrevious:false})).toMatchObject({status:'ready-for-review'});
+  return {output:{intent:'conversation',message:'Review the entry.',planning:null,nextActionWindow:null,memoryUpdates:[],actions:[]}};
+ });
+ const response=await POST(request({coachId:'planning',supportsRecordReview:true,messages:[{role:'user',content:'I resisted tea on September 21. Log it.'}]}));
+ expect(response.status).toBe(200);
+ expect((await response.json()).ui.recordReview).toMatchObject({habitId,action:'avoided',date:'2026-09-21',dayVersion:null});
+ expect(mocks.rpc.mock.calls.map(([name])=>name)).not.toContain('confirm_coach_habit');
+});

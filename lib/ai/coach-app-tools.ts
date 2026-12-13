@@ -39,7 +39,7 @@ export function coachAppTools(client: SupabaseClient, owner: string, context: Ca
   const records=recordOptions ? coachRecordTools(client,owner,context,read,recordOptions) : undefined;
   const tools = {
     ...records?.tools,
-    ...coachTrainingReads(client, owner, read),
+    ...coachTrainingReads(client, owner, read, recordOptions?.selectedExercise),
     ...(supportsSleepReview && {prepareRecurringSleepChange:{
       description:'Prepare the phone sleep editor ONLY when the user asks to set or change their recurring bedtime or wake time. For a single night, advice, or an ambiguous scope, do not call. Pass null for an unchanged clock. A new schedule needs both clocks. Pass the date when the user specifies a start date. If the user specifies a different time zone or multiple schedules, ask for clarification. Explain that the user can review and save in the editor. Return conversation with no other actions.',
       inputSchema:z.object({bedtime:clock.nullable(),wakeTime:clock.nullable(),effectiveDate:historyDay.nullable().optional()}).strict(),

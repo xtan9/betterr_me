@@ -1,12 +1,15 @@
 -- constrained-sql-fixture: true
 begin;
+select set_config('test.coach_sequence',last_value::text,true),
+       set_config('test.coach_sequence_called',is_called::text,true)
+  from public.assistant_messages_sequence_seq;
 select public.sql_fixture_create_auth_user('48510000-0000-0000-0000-000000000001','coach-habit-one@example.test');
 select public.sql_fixture_create_auth_user('48510000-0000-0000-0000-000000000002','coach-habit-two@example.test');
 set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"48510000-0000-0000-0000-000000000001"}',true);
 do $$
 declare
- h uuid; c uuid:=gen_random_uuid(); first_turn uuid:=gen_random_uuid(); correction uuid:=gen_random_uuid(); stale uuid:=gen_random_uuid();
+ h uuid; c uuid:=gen_random_uuid(); first_turn uuid:=gen_random_uuid(); correction uuid:=gen_random_uuid(); stale uuid:=gen_random_uuid(); closing uuid:=gen_random_uuid();
  target date:=current_date-1; review jsonb; output jsonb:='{"message":"Review","intent":"conversation","planning":null,"missing":[],"ui":{"quickReplies":[]},"capture":{"message":"Review","items":[]},"memoryUpdates":[]}';
  answer jsonb; result text; day_state jsonb; blank jsonb:='{"completed":false,"skipped":false,"over_limit_confirmed":false,"moments":[]}';
 begin
@@ -27,7 +30,13 @@ begin
  select jsonb_build_object('completed',completed,'skipped',skipped,'over_limit_confirmed',over_limit_confirmed,'moments',moments) into day_state from public.habit_logs where habit_id=h and logged_date=target-1;
  perform public.save_habit_day(h,target-1,day_state,blank);
  if public.confirm_coach_habit(stale)<>'changed' or exists(select from public.habit_logs where habit_id=h and logged_date=target-2) then raise exception 'Manual undo overwritten';end if;
+ perform public.assistant_begin_turn(closing,c,false,repeat('d',64),'[{"role":"user","content":"Close the day"}]');
+ perform public.assistant_finish_turn(closing,repeat('d',64),jsonb_set(output,'{ui,recordReview}',review||jsonb_build_object('date',target-2,'entryId',closing,'action','closeDay','dayOutcome','met')));
+ result:=public.confirm_coach_habit(closing);
+ if result<>'saved' or not exists(select from public.habit_logs where habit_id=h and logged_date=target-2 and completed and jsonb_array_length(moments)=0) then raise exception 'Wrong close-day result';end if;
  perform set_config('request.jwt.claims','{"role":"authenticated","sub":"48510000-0000-0000-0000-000000000002"}',true);
  if public.confirm_coach_habit(correction)='saved' then raise exception 'Foreign receipt visible';end if;
 end $$;
+reset role;
+select setval('public.assistant_messages_sequence_seq',current_setting('test.coach_sequence')::bigint,current_setting('test.coach_sequence_called')::boolean);
 rollback;

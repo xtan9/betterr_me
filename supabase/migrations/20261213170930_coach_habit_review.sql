@@ -36,7 +36,7 @@ begin
   target:=(suggestion->>'date')::date;
   op:=suggestion->>'action';
   select * into strict h from public.habits where id=(suggestion->>'habitId')::uuid and user_id=t.user_id and status='active' for update;
-  if (h.tracking_mode='build') is distinct from (op in ('done','skip')) or op not in ('done','skip','avoided','occurred','urge') or h.name<>suggestion->>'name' then return 'changed'; end if;
+  if (h.tracking_mode='build') is distinct from (op in ('done','skip')) or op not in ('done','skip','avoided','occurred','urge','closeDay') or h.name<>suggestion->>'name' then return 'changed'; end if;
   select jsonb_build_object('completed',l.completed,'skipped',l.skipped,'over_limit_confirmed',l.over_limit_confirmed,'moments',l.moments),l.updated_at
     into current_day,updated from public.habit_logs l where l.user_id=t.user_id and l.habit_id=h.id and l.logged_date=target for update;
   current_day:=coalesce(current_day,empty_day);
@@ -56,6 +56,7 @@ begin
     end if;
   end if;
   proposed:=case when op='done' then original||'{"completed":true,"skipped":false}'::jsonb
+    when op='closeDay' then original||jsonb_build_object('completed',suggestion->>'dayOutcome'='met','over_limit_confirmed',suggestion->>'dayOutcome'='over','skipped',false)
     when op='skip' then original||'{"completed":false,"skipped":true}'::jsonb
     else jsonb_set(original,'{moments}',(original->'moments')||jsonb_build_array(jsonb_build_object('id',entry,'kind',op,'time',null))) end;
   if op='occurred' then proposed:=proposed||'{"completed":false,"over_limit_confirmed":false}'::jsonb; end if;
