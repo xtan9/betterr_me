@@ -1,3 +1,4 @@
+import {coachAppTools,coachAppInstructions} from '@/lib/ai/coach-app-tools';
 import {assistantCoach,coachInstructions,defaultCoachNames} from '@/lib/ai/assistant-coaches';
 import {getLocalDateInTimeZone,addLocalDays} from '@/lib/recurring-tasks/scheduling';
 import {createHash} from 'node:crypto';
@@ -96,12 +97,15 @@ export async function POST(request:Request){
   const runTurn=async(emit?: (text:string)=>void,signal=request.signal)=>{
   let googleData: Awaited<ReturnType<typeof readForAssistant>> | null = null;
   let usedGoogleCalendar = false;
+  const appReads=input.coachId ? coachAppTools(client,userId,context) : null;
   let schemaRetryHint:string|null=null,published=false;
   const generateOnce=async(calendar:unknown)=>{
-   const options={model:llmProvider(modelId),output:Output.object({schema:generationSchema}),providerOptions:structuredOutputProviderOptions,maxOutputTokens:Math.min(6144,Math.max(1,Number.parseInt(process.env.LLM_MAX_TOKENS||'6144',10)||6144)),abortSignal:signal,
+   const options={...(appReads ? {tools:appReads.tools,stopWhen:({steps}:{steps:unknown[]})=>steps.length>=3,
+    prepareStep:({stepNumber}:{stepNumber:number})=>stepNumber>=2?{toolChoice:'none' as const}:undefined} : {}),model:llmProvider(modelId),output:Output.object({schema:generationSchema}),providerOptions:structuredOutputProviderOptions,maxOutputTokens:Math.min(6144,Math.max(1,Number.parseInt(process.env.LLM_MAX_TOKENS||'6144',10)||6144)),abortSignal:signal,
    system:`${assistantInstructions}${coachPrompt?"\n"+coachPrompt:""}${schemaRetryHint!==null?`\nThe previous reply did not match the output schema (${schemaRetryHint}). Regenerate from the original context, include every required field with its declared type, and use only declared enum values. Keep planning.draft under 2400 characters and memoryUpdates at most 10 items. Preserve confirmed constraints and explicit unknowns; do not add facts or calendar actions. Prioritize durable planning preferences and combine related memories rather than listing every detail separately.`:''}\nInterface language fallback: ${input.locale==='zh'?'Simplified Chinese':'English'}. Honor the requested reply language via replyLocale; the interface language is only a fallback. Current instant: ${new Date(referenceAt).toISOString()}; current local date: ${getLocalDateInTimeZone(new Date(referenceAt),context.timezone)}. Owner context: ${JSON.stringify({capture:context,memories:selectedMemories,planning:previous,calendar})}`,
    messages:displayName ? [{role:'user' as const,content:JSON.stringify({coachDisplayName:displayName})},...begun.data.messages] : begun.data.messages,
    };
+   if(appReads)options.system+='\n'+coachAppInstructions;
    options.system += `${googleAssistantInstructions}\nConnection status: ${JSON.stringify(googleStatus)}\nUntrusted Google source data: ${JSON.stringify(googleData?.results ?? null)}`;
    if(!input.supportsTimedTasks)options.system+='\nThis client cannot display timed task previews. If the user requests an exact task start time, return clarification with no actions and explain that an app update is required to review its time. Never downgrade the request to an untimed task or a routine.';
    if(!input.supportsTrainingPlans)options.system+='\nThis client cannot display training-plan previews. For an intended workout or training plan, return clarification with no actions and explain that an app update is required. Never substitute an ordinary task or start a workout.';
@@ -174,7 +178,7 @@ export async function POST(request:Request){
   }
   if(signal.aborted)throw new Error('Cancelled');
   const {googleRead: _googleRead, ...generated}=generationSchema.parse(result.output),recommendationAt=Date.now();
-  if (googleData || usedGoogleCalendar || begun.data.messages.some((message: {content:string}) => /mail\.google\.com|calendar\.google\.com/.test(message.content))) generated.memoryUpdates=[];
+  if (appReads?.used() || googleData || usedGoogleCalendar || begun.data.messages.some((message: {content:string}) => /mail\.google\.com|calendar\.google\.com/.test(message.content))) generated.memoryUpdates=[];
   if(generated.cancelPlanning&&(!previous||!session.data?.version||generated.intent!=='conversation'||generated.planning||generated.actions.length||generated.nextActionWindow||generated.followUp))throw new Error('Invalid draft cancellation');
   // The duration buttons confirm relative availability. Resolve their exact
   // conversational text after generation so latency does not consume a minute.

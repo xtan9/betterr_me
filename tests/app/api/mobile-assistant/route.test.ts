@@ -707,3 +707,56 @@ it('continues coach chat when its optional display name cannot be loaded', async
  expect(mocks.generate.mock.calls[0][0].system).toContain('life planner');
  expect(mocks.generate.mock.calls[0][0].system).toContain('display name is temporarily unavailable');
 });
+
+it.each(['training','planning'])('lets the %s coach use saved sleep times to propose a task without applying it', async coachId => {
+ const rpc = mocks.rpc.getMockImplementation()!;
+ mocks.rpc.mockImplementation((name, args) => name === 'planner_sleep_snapshot'
+  ? Promise.resolve({data:{status:'complete',schedule:{startTime:'22:45',endTime:'06:30',timezone:'America/Los_Angeles',effectiveDate:'2026-09-10'}},error:null})
+  : rpc(name, args));
+ mocks.generate.mockImplementationOnce(async options => {
+  const result = await options.tools.readSleepSchedule.execute({});
+  expect(result).toMatchObject({status:'complete',schedule:{startTime:'22:45'}});
+  return {output:{intent:'capture',planning:null,nextActionWindow:null,memoryUpdates:[],message:'Review your wind-down task.',
+   actions:[{kind:'task-create',title:'Wind down before 22:45',estimateMinutes:null,dueDate:null}]}};
+ });
+ const response = await POST(request({coachId,messages:[{role:'user',content:'Use my saved bedtime to propose a wind-down task.'}]}));
+ expect(response.status).toBe(200);
+ expect((await response.json()).proposal).toMatchObject({state:'pending',body:{items:[{kind:'task-create',changes:{title:'Wind down before 22:45'}}]}});
+ expect(mocks.rpc.mock.calls.map(([name])=>name)).not.toContain('planner_ai_proposal_command');
+});
+
+it('uses the current version of an owner task found outside the initial context for the edit preview', async () => {
+ const id='61300000-0000-0000-0000-000000000003',version='61300000-0000-0000-0000-000000000004';
+ const existing=mocks.from.getMockImplementation()!;
+ const scoped:unknown[][]=[];
+ mocks.from.mockImplementation((table:string)=>{
+  const base=existing(table);
+  if(table!=='tasks')return base;
+  let searched=false;
+  const query={...base,select:()=>query,eq:(...args:unknown[])=>{scoped.push(args);return query;},is:()=>query,
+   ilike:()=>{searched=true;return query;},order:()=>query,limit:()=>query,
+   then:(resolve:(result:unknown)=>void)=>resolve({data:searched?[{id,title:'Renew library card',version,estimate_minutes:5,due_date:null}]:[],error:null})};
+  return query;
+ });
+ mocks.generate.mockImplementationOnce(async options=>{
+  const found=await options.tools.findOpenTasks.execute({title:'library'});
+  expect(found.tasks).toEqual([expect.objectContaining({id,title:'Renew library card'})]);
+  return {output:{intent:'capture',message:'Review the new estimate.',planning:null,nextActionWindow:null,memoryUpdates:[],
+   actions:[{kind:'task-edit',targetId:id,changes:{estimate_minutes:10}}]}};
+ });
+ const response=await POST(request({coachId:'planning',messages:[{role:'user',content:'Change the estimate for my library card task to 10 minutes.'}]}));
+ expect(response.status).toBe(200);
+ expect((await response.json()).proposal.body.items[0]).toMatchObject({targetId:id,expectedVersion:version,before:{estimate_minutes:5},changes:{estimate_minutes:10}});
+ expect(scoped.filter(args=>args[0]==='user_id'&&args[1]===owner)).toHaveLength(2);
+});
+
+it('reads an app-calendar day without starting a planning workflow or including the following day', async()=>{
+ mocks.generate.mockImplementationOnce(async options=>{
+  const day=await options.tools.readCalendarDay.execute({date:'2026-09-21'});
+  expect(day.events).toEqual([expect.objectContaining({title:'School pickup',start:'2026-09-21T15:00:00.000Z'})]);
+  return {output:{intent:'conversation',message:'School pickup is at 3 pm.',planning:null,nextActionWindow:null,memoryUpdates:[],actions:[]}};
+ });
+ const response=await POST(request({coachId:'planning',messages:[{role:'user',content:'When is school pickup today?'}]}));
+ expect(response.status).toBe(200);
+ expect((await response.json()).intent).toBe('conversation');
+});
