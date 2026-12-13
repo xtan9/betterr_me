@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { readCurrentHistory, readCurrentRecord } from '@/lib/fitness/train-history';
-import { readTrainPlans } from '@/lib/fitness/train-plans';
+import { historyNumber } from '@/lib/fitness/history-compat';
 import { readTemplates } from '@/lib/fitness/template-read';
 import { historyCursor, historyDay, historyId, type HistoryRecord } from '@/lib/validations/train-history';
 import { recordedTime } from '@/lib/validations/workout-recording';
@@ -14,8 +14,12 @@ const scalar = z.union([z.number(), z.string().max(100), z.null()]).optional();
 const legacyEntry = z.object({
   id: historyId, workout_id: historyId, exercise_id: historyId,
   exercise: z.object({id:historyId,user_id:historyId.nullable(),name:z.string(),exercise_type:z.string().optional()}),
-  sets: z.array(z.object({workout_exercise_id:historyId,is_completed:z.boolean(),reps:scalar,weight_kg:scalar,duration_seconds:scalar,set_type:z.string().nullable().optional()})),
+  sets: z.array(z.object({workout_exercise_id:historyId,is_completed:z.boolean(),reps:scalar,weight_kg:scalar,duration_seconds:scalar,distance_meters:scalar,rpe:scalar,set_type:z.string().nullable().optional()})),
 });
+
+function legacyMeasurements({weight_kg,reps,duration_seconds,distance_meters,rpe,set_type}:z.infer<typeof legacyEntry>['sets'][number]) {
+  return {weight_kg,reps,duration_seconds,distance_meters,rpe,set_type};
+}
 
 function workoutSummary(record: HistoryRecord) {
   const current=record.current;
@@ -26,7 +30,7 @@ function workoutSummary(record: HistoryRecord) {
   }
   const workout=current?.kind==='legacy' ? current.record.workout : null;
   return {id:record.id,day:record.workoutDay,format:current?.kind,title:typeof workout?.title==='string'?workout.title.slice(0,150):undefined,
-    durationSeconds:typeof workout?.duration_seconds==='number'?workout.duration_seconds:null};
+    durationSeconds:historyNumber(workout?.duration_seconds)};
 }
 
 function workoutDetails(record: HistoryRecord, offset: number) {
@@ -43,7 +47,7 @@ function workoutDetails(record: HistoryRecord, offset: number) {
       || entry.sets.some(set=>set.workout_exercise_id!==entry.id)) throw new Error('Invalid workout entry');
     const sets=entry.sets.filter(set=>set.is_completed);
     return {name:entry.exercise.name.slice(0,150),mode:entry.exercise.exercise_type,convention:null,setCount:sets.length,
-      sets:sets.slice(0,20).map(({weight_kg,reps,duration_seconds,set_type})=>({weight_kg,reps,duration_seconds,set_type}))};
+      sets:sets.slice(0,20).map(legacyMeasurements)};
   });
   return {status:'complete',...workoutSummary(record),exercises,moreExercises:offset+10<entries.length};
 }
@@ -82,7 +86,7 @@ export function coachTrainingReads(client: SupabaseClient, owner: string, read: 
           moreExercises:start+10<saved.exercises.length,exercises:saved.exercises.slice(start,start+10).map(entry=>{
             const sets=entry.sets.filter(set=>set.is_completed);
             return {name:entry.exercise.name,mode:entry.exercise.exercise_type,setCount:sets.length,
-              sets:sets.slice(0,20).map(({weight_kg,reps,duration_seconds,set_type})=>({weight_kg,reps,duration_seconds,set_type}))};
+              sets:sets.slice(0,20).map(legacyMeasurements)};
           })};
       }),
     },
@@ -90,11 +94,9 @@ export function coachTrainingReads(client: SupabaseClient, owner: string, read: 
       description:'Read scheduled training occurrences on a civil date, including date-only plans and completion state. A plan is not a performed workout.',
       inputSchema:z.object({day:historyDay,after:historyId.nullable()}).strict(),
       execute:({day,after})=>read(async()=>{
-        const response=await readTrainPlans(client,owner,{day,id:null,after});
-        if (!response.ok) return {status:'unavailable'};
-        const page=await response.json();
-        return {status:'complete',day,plans:page.plans.map(({occurrenceId,title,state,completed,templateId}:{
-          occurrenceId:string;title:string;state:string;completed:boolean;templateId:string|null})=>({occurrenceId,title,state,completed,templateId})),nextCursor:page.nextCursor};
+        const {data,error}=await client.rpc('coach_day_records',{p_date:day,p_area:'training',p_after:after});
+        if (error || data?.status!=='complete' || !Array.isArray(data.records)) throw new Error('Unavailable training plans');
+        return data;
       }),
     },
     readWorkoutTemplate: {

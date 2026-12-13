@@ -21,7 +21,7 @@ beforeEach(()=>{
  mocks.rpc.mockImplementation(async(name:string,args:Record<string,unknown>)=>{
   if(name==='check_ai_chat_rate_limit')return {data:[{allowed:true,minute_remaining:9,day_remaining:99}],error:null};
   if(name==='assistant_begin_turn')return {data:{status:'prepared',messages:args.p_messages},error:null};
-  if(name==='planner_schedule_context')return {data:{coverageComplete:true,events:[{title:'School pickup',start_date:'2026-09-21',end_date:'2026-09-21',start_time:'15:00',end_time:'15:30',is_protected:true,is_recurring:false}]},error:null};
+  if(name==='planner_schedule_context'||name==='coach_day_records')return {data:{status:'complete',coverageComplete:true,events:[{title:'School pickup',start_date:'2026-09-21',end_date:'2026-09-21',start_time:'15:00',end_time:'15:30',is_protected:true,is_recurring:false}]},error:null};
   const output=args.p_output as {capture:{message:string};message:string;intent:string;ui:unknown;planning:null|{status:string;assumptions:string[]};missing:string[]};
   // assistant_finish_turn rejects differing reply and proposal messages.
   if(output.capture.message!==output.message)return {data:{status:'invalid'},error:null};
@@ -759,4 +759,19 @@ it('reads an app-calendar day without starting a planning workflow or including 
  const response=await POST(request({coachId:'planning',messages:[{role:'user',content:'When is school pickup today?'}]}));
  expect(response.status).toBe(200);
  expect((await response.json()).intent).toBe('conversation');
+});
+
+it('prepares the existing sleep schedule for native review, retaining its wake time and reviewed version', async()=>{
+ const version='61300000-0000-0000-0000-000000000009';
+ const schedule={id:owner,version,timezone:'UTC',startTime:'23:00',endTime:'07:00',effectiveDate:'2026-09-01'};
+ const rpc=mocks.rpc.getMockImplementation()!;
+ mocks.rpc.mockImplementation((name,args)=>name==='planner_sleep_snapshot'?Promise.resolve({data:{status:'complete',schedule},error:null}):rpc(name,args));
+ mocks.generate.mockImplementationOnce(async options=>{
+  expect(await options.tools.prepareRecurringSleepChange.execute({bedtime:'22:30',wakeTime:null,effectiveDate:'2026-10-01'})).toMatchObject({status:'ready-for-review',endTime:'07:00'});
+  return {output:{intent:'conversation',message:'Review the new bedtime.',planning:null,nextActionWindow:null,memoryUpdates:[],actions:[]}};
+ });
+ const response=await POST(request({coachId:'planning',supportsSleepReview:true,messages:[{role:'user',content:'Change my regular bedtime to 10:30 pm starting October 1.'}]}));
+ expect(response.status).toBe(200);
+ expect((await response.json()).ui.sleepReview).toEqual({schedule,startTime:'22:30',endTime:'07:00',effectiveDate:'2026-10-01'});
+ expect(mocks.rpc.mock.calls.map(([name])=>name)).not.toContain('planner_sleep_commit');
 });

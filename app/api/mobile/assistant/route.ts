@@ -22,7 +22,7 @@ import {assertTaskSchedulesAvailable,CaptureScheduleError,confirmsPastTaskTime,d
 import {TrainingCaptureError,trainingCaptureQuestion,trainingTemplateContext,trainingSchedule} from '@/lib/ai/training-capture';
 import type {PlannerEvent} from '@/lib/calendar/planner-intervals';
 export const maxDuration=120;
-const requestSchema=z.object({requestId:z.string().uuid(),coachId:assistantCoach.optional(),conversationId:z.string().uuid().optional(),consent:z.literal(true),locale:z.enum(['en','zh']),supportsTimedTasks:z.literal(true).optional(),supportsTrainingPlans:z.literal(true).optional(),deviceTimezone:deviceTimezone.optional(),messages:z.array(z.object({role:z.enum(['user','assistant']),content:z.string().min(1).max(8000)}).strict()).min(1).max(40)}).strict().refine(value=>value.messages.at(-1)?.role==='user');
+const requestSchema=z.object({requestId:z.string().uuid(),coachId:assistantCoach.optional(),conversationId:z.string().uuid().optional(),consent:z.literal(true),locale:z.enum(['en','zh']),supportsTimedTasks:z.literal(true).optional(),supportsTrainingPlans:z.literal(true).optional(),supportsSleepReview:z.literal(true).optional(),deviceTimezone:deviceTimezone.optional(),messages:z.array(z.object({role:z.enum(['user','assistant']),content:z.string().min(1).max(8000)}).strict()).min(1).max(40)}).strict().refine(value=>value.messages.at(-1)?.role==='user');
 const headers={'Cache-Control':'no-store','Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Allow-Methods':'POST, OPTIONS'};
 const respond=(body:unknown,status=200)=>Response.json(body,{status,headers});
 export function OPTIONS(){return new Response(null,{status:204,headers});}
@@ -97,9 +97,10 @@ export async function POST(request:Request){
   const runTurn=async(emit?: (text:string)=>void,signal=request.signal)=>{
   let googleData: Awaited<ReturnType<typeof readForAssistant>> | null = null;
   let usedGoogleCalendar = false;
-  const appReads=input.coachId ? coachAppTools(client,userId,context) : null;
+  const appReads=input.coachId ? coachAppTools(client,userId,context,input.supportsSleepReview && !previous && sourceCapture.data?.state!=='pending') : null;
   let schemaRetryHint:string|null=null,published=false;
   const generateOnce=async(calendar:unknown)=>{
+   appReads?.resetReview();
    const options={...(appReads ? {tools:appReads.tools,stopWhen:({steps}:{steps:unknown[]})=>steps.length>=3,
     prepareStep:({stepNumber}:{stepNumber:number})=>stepNumber>=2?{toolChoice:'none' as const}:undefined} : {}),model:llmProvider(modelId),output:Output.object({schema:generationSchema}),providerOptions:structuredOutputProviderOptions,maxOutputTokens:Math.min(6144,Math.max(1,Number.parseInt(process.env.LLM_MAX_TOKENS||'6144',10)||6144)),abortSignal:signal,
    system:`${assistantInstructions}${coachPrompt?"\n"+coachPrompt:""}${schemaRetryHint!==null?`\nThe previous reply did not match the output schema (${schemaRetryHint}). Regenerate from the original context, include every required field with its declared type, and use only declared enum values. Keep planning.draft under 2400 characters and memoryUpdates at most 10 items. Preserve confirmed constraints and explicit unknowns; do not add facts or calendar actions. Prioritize durable planning preferences and combine related memories rather than listing every detail separately.`:''}\nInterface language fallback: ${input.locale==='zh'?'Simplified Chinese':'English'}. Honor the requested reply language via replyLocale; the interface language is only a fallback. Current instant: ${new Date(referenceAt).toISOString()}; current local date: ${getLocalDateInTimeZone(new Date(referenceAt),context.timezone)}. Owner context: ${JSON.stringify({capture:context,memories:selectedMemories,planning:previous,calendar})}`,
@@ -235,7 +236,9 @@ export async function POST(request:Request){
   // The atomic save requires the public reply and proposal message to match.
   output.capture.message = output.message;
   const supersedeCapture=output.capture.items.length&&sourceCapture.data?.state==='pending'?{proposalId:sourceCapture.data.id,version:sourceCapture.data.version}:undefined;
-  const storedOutput={message:output.message,intent:output.intent,planning:output.planning,missing:output.missing,ui:output.ui,capture:output.capture,memoryUpdates:output.memoryUpdates,...(generated.cancelPlanning?{cancelPlanning:{sessionId:session.data.id,version:session.data.version}}:{}),...(supersedeCapture?{supersedeCapture}:{})};
+  const sleepReview=output.intent==='conversation' && !output.planning && !output.capture.items.length && !generated.cancelPlanning
+    ? appReads?.sleepReview() : undefined;
+  const storedOutput={message:output.message,intent:output.intent,planning:output.planning,missing:output.missing,ui:sleepReview ? {quickReplies:[],sleepReview} : output.ui,capture:output.capture,memoryUpdates:output.memoryUpdates,...(generated.cancelPlanning?{cancelPlanning:{sessionId:session.data.id,version:session.data.version}}:{}),...(supersedeCapture?{supersedeCapture}:{})};
   if(!generated.cancelPlanning)emit?.(output.message);
   if(signal.aborted)throw new Error('Cancelled');
   const stored=await client.rpc('assistant_finish_turn',{p_id:input.requestId,p_fingerprint:fingerprint,p_output:storedOutput});
