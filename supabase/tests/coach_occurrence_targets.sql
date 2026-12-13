@@ -3,8 +3,6 @@ begin;
 select set_config('test.target_seq',last_value::text,true),set_config('test.target_called',is_called::text,true) from public.assistant_messages_sequence_seq;
 select public.sql_fixture_create_auth_user('48520000-0000-4000-8000-000000000001','coach-target-owner@example.test');
 select public.sql_fixture_create_auth_user('48520000-0000-4000-8000-000000000002','coach-target-other@example.test');
- insert into public.exercises(id,user_id,name,muscle_group_primary,equipment,exercise_type,is_custom,measurement_convention)
- values('48520000-0000-4000-8000-000000000010','48520000-0000-4000-8000-000000000001','Fixture shoulder press','shoulders','dumbbell','weight_reps',true,'per-dumbbell');
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"48520000-0000-4000-8000-000000000001","role":"authenticated"}',true);
 do $$
@@ -13,6 +11,8 @@ declare fixture_template uuid:=gen_random_uuid(); exercise uuid:='48520000-0000-
  target jsonb:='{"sets":3,"weightKg":20,"reps":8}'; original jsonb;
  output jsonb:='{"message":"Review","intent":"conversation","planning":null,"missing":[],"ui":{"quickReplies":[]},"capture":{"message":"Review","items":[]},"memoryUpdates":[]}';
 begin
+ answer:=public.execute_train_exercise_command(jsonb_build_object('protocolVersion',1,'operationId',exercise,'command',jsonb_build_object('kind','create','definition',jsonb_build_object('name','Fixture shoulder press','primaryMuscle','shoulders','secondaryMuscles','[]'::jsonb,'equipment','dumbbell','mode','weight_reps','convention','per-dumbbell'))));
+ if answer->>'status' is distinct from 'accepted' then raise exception 'Exercise fixture failed %',answer; end if;
  answer:=public.execute_train_template_command(jsonb_build_object('protocolVersion',1,'operationId',fixture_template,'command',jsonb_build_object('kind','create','name','Push A','notes',null,'entries',jsonb_build_array(jsonb_build_object('id',entry,'exerciseId',exercise,'notes',null,'restSeconds',60,'targets',jsonb_build_array(jsonb_build_object('id',gen_random_uuid(),'kind','working','measurements','{"weightKg":15,"reps":6,"durationSeconds":null,"distanceMeters":null}'::jsonb)))))));
  if answer->>'status' is distinct from 'accepted' then raise exception 'Template fixture failed %',answer; end if;
  for i in 0..1 loop
@@ -35,6 +35,10 @@ begin
  perform public.assistant_begin_turn(stale,c,false,repeat('b',64),'[{"role":"user","content":"Use stale review"}]');
  perform public.assistant_finish_turn(stale,repeat('b',64),output);
  if public.confirm_coach_workout_target(stale,a,entry)<>'changed' then raise exception 'Stale target overwrote edit'; end if;
+ answer:=public.planner_routine_command(jsonb_build_object('operation','create','operationId',gen_random_uuid(),'activityKind','training','repeatMode','recurring','title','Recurring press','date',target_day,'startTime','12:00','endTime','13:00','timezone','UTC','protected',false,'rule','{"frequency":"daily","interval":1}'::jsonb,'trainingTemplateId',fixture_template));
+ if answer->>'status' is distinct from 'complete' then raise exception 'Recurring fixture failed %',answer;end if;
+ choices:=public.coach_target_options(exercise::text,current_date,target_day+40);
+ if jsonb_array_length(choices)<>1 or choices->0->>'day'<>(target_day+40)::text then raise exception 'Missing future occurrence %',choices;end if;
  perform set_config('request.jwt.claims','{"sub":"48520000-0000-4000-8000-000000000002","role":"authenticated"}',true);
  if public.read_occurrence_targets(array[a,b])<>'[]'::jsonb or public.coach_target_options(exercise::text,current_date,null)<>'[]'::jsonb
  or public.confirm_coach_workout_target(turn,a,entry)<>'changed' then raise exception 'Foreign target visible'; end if;

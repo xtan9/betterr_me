@@ -41,7 +41,7 @@ export function coachWorkoutTargets(client:SupabaseClient, read:Guard, timezone:
     review:()=>review,
     reset:()=>{generation++;review=undefined;sources.clear();},
     tools:(allowReview?{prepareWorkoutTarget:{
-      description:'When the user asks to save working-set targets for an upcoming planned workout, prepare a phone review. Pass null when the user means the single exercise just compared. Otherwise use the exercise name, catalog key (strength.*), or exercise ID. When searching a preset by name, prefer its catalog English name. Use the user’s explicit set count and all measurements for that mode (load in kilograms, reps, or duration in seconds). Ask for missing values. An optional day narrows the choice. The phone lets the user choose a dated occurrence and explicitly confirm. Reply as conversation, no capture actions. Never claim it is saved.',
+      description:'When the user asks to save working-set targets for an upcoming planned workout, prepare a phone review. Pass null when the user means the single exercise just compared. Otherwise use the exercise name, catalog key (strength.*), or exercise ID. When searching a preset by name, prefer its catalog English name. Use the user’s explicit set count and all measurements for that mode (load in kilograms, reps, or duration in seconds). Ask for missing values. Without a day, show the next available choices in the next 28 days. An explicit upcoming day can be further away. The phone lets the user choose a dated occurrence and explicitly confirm. Reply as conversation, no capture actions. Never claim it is saved.',
       inputSchema:targetValues.extend({exercise:z.string().trim().min(1).max(180).nullable(),day:historyDay.optional()}),
       execute:({exercise,day,...target}:z.infer<typeof targetValues>&{exercise:string|null;day?:string})=>{
         const attempt=++generation;
@@ -54,14 +54,14 @@ export function coachWorkoutTargets(client:SupabaseClient, read:Guard, timezone:
           const {data,error}=await client.rpc('coach_target_options',{p_exercise:query,p_from:getLocalDateInTimeZone(new Date(referenceAt??Date.now()),timezone),p_day:day??null});
           if(error)throw error;
           const options=option.array().max(9).parse(data);
-          if(options.length>8)return {status:'narrow-date-or-exercise'};
-          if(!options.length)return {status:'no-matching-plan'};
-          const choices=options.filter(row=>row.mode==='duration' ? target.durationSeconds!==undefined && target.reps===undefined && target.weightKg===undefined
+          if(!options.length)return {status:'no-matching-plan',window:day??'next-28-days'};
+          const eligible=options.filter(row=>row.mode==='duration' ? target.durationSeconds!==undefined && target.reps===undefined && target.weightKg===undefined
             : target.reps!==undefined && target.durationSeconds===undefined && (row.mode==='bodyweight_reps'?target.weightKg===undefined:target.weightKg!==undefined));
+          const choices=eligible.slice(0,8);
           if(!choices.length)return {status:'clarify-measurements',modes:[...new Set(options.map(row=>row.mode))]};
           if(attempt!==generation)return {status:'superseded'};
           review={choices,target};
-          return {status:'ready-for-review',choices:choices.map(({name,title,day,mode,convention})=>({name,title,day,mode,convention})),target};
+          return {status:'ready-for-review',more:options.length===9,choices:choices.map(({name,title,day,mode,convention})=>({name,title,day,mode,convention})),target};
         });
       },
     }}:{}) as ToolSet,

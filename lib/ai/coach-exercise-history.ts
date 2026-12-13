@@ -124,7 +124,7 @@ function summarize(records:HistoryRecord[], input:Input, selected?:Selection, co
       const set=best.get(JSON.stringify([metric,at]));
       return set?[{entryId:set.entryId,setId:set.setId}]:[];
     });
-    const sets=new Map([...winners,...session.sets].map(set=>[set.setId,{entryId:set.entryId,setId:set.setId}]));
+    const sets=new Map((winners.length?winners:session.sets).map(set=>[set.setId,{entryId:set.entryId,setId:set.setId}]));
     return {...session,sets:[...sets.values()]};
   })});
   return {status:'complete',exercise:choice.choice,selectedWorkoutId:input.name===null ? selected?.id : undefined,

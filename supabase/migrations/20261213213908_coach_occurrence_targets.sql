@@ -37,13 +37,27 @@ language sql stable set search_path='' as $$
   else (select jsonb_agg(jsonb_build_object('weightKg',o.target->>'weightKg','reps',o.target->>'reps','durationSeconds',o.target->>'durationSeconds') order by n)
     from generate_series(1,(o.target->>'sets')::integer) n) end as value) b
  where p.value->>'state' in ('open','extra') and p.value->>'completed'='false' and p.value->>'plannedDay' is not null
+ and fitness_private.template_read(r.id)->'startability'->>'ready'='true'
  and d.value->'definition'->>'convention' is not null and jsonb_array_length(b.value)<=30
 $$;
 revoke all on function fitness_private.target_option(uuid,uuid) from public,anon,authenticated,service_role;
 
 create function fitness_private.coach_target_options(p_exercise text,p_from date,p_day date) returns jsonb
-language sql stable security definer set search_path='' as $$
- select coalesce(jsonb_agg(option order by option->>'day',option->>'occurrenceId',option->>'entryId'),'[]'::jsonb) from (
+language plpgsql security definer set search_path='' as $$
+declare first_day date:=coalesce(p_day,p_from); last_day date:=coalesce(p_day,p_from+27); series uuid; coverage jsonb; choices jsonb;
+begin
+ if auth.uid() is null or p_from is null or first_day<p_from then return '[]'::jsonb; end if;
+ for series in select s.id from public.recurring_task_series s
+  join public.planner_routine_schedules r on r.series_id=s.id and r.user_id=s.user_id and r.activity_kind='training'
+  where s.user_id=auth.uid() and s.status<>'ended' and exists(
+   select from public.routine_exercises e join public.exercises x on x.id=e.exercise_id
+   where e.routine_id=r.training_template_id and (x.user_id is null or x.user_id=s.user_id)
+   and (x.id::text=p_exercise or x.catalog_key=p_exercise or strpos(lower(x.name),lower(btrim(p_exercise)))>0))
+  order by s.id loop
+   coverage:=public.recurring_task_lifecycle('ensure-coverage',jsonb_build_object('userId',auth.uid(),'seriesId',series,'range',jsonb_build_object('from',first_day,'to',last_day)));
+   if coalesce(coverage->>'status','') not in ('complete','already-applied') then raise exception 'Training plan coverage unavailable'; end if;
+ end loop;
+ select coalesce(jsonb_agg(option order by option->>'day',option->>'occurrenceId',option->>'entryId'),'[]'::jsonb) into choices from (
   select info.option from public.recurring_task_series s
   join public.planner_routine_schedules schedule on schedule.series_id=s.id and schedule.activity_kind='training'
   join public.recurring_task_occurrences occ on occ.series_id=s.id and occ.state in ('open','extra')
@@ -53,10 +67,11 @@ language sql stable security definer set search_path='' as $$
   cross join lateral (select fitness_private.target_option(occ.id,e.id) as option) info
   where s.user_id=auth.uid() and length(btrim(p_exercise)) between 1 and 180
    and (x.id::text=p_exercise or x.catalog_key=p_exercise or strpos(lower(x.name),lower(btrim(p_exercise)))>0)
-   and (info.option->>'day')::date>=p_from and (p_day is null or (info.option->>'day')::date=p_day)
+   and (info.option->>'day')::date between first_day and last_day
   order by info.option->>'day',occ.id,e.id limit 9
- ) matches
-$$;
+ ) matches;
+ return choices;
+end $$;
 create function public.coach_target_options(p_exercise text,p_from date,p_day date) returns jsonb language sql security invoker set search_path='' as $$select fitness_private.coach_target_options(p_exercise,p_from,p_day)$$;
 
 create function fitness_private.confirm_coach_workout_target(p_turn uuid,p_occurrence uuid,p_entry uuid) returns text
