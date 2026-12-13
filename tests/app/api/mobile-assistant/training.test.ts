@@ -111,3 +111,33 @@ it('reads verified performed sets before proposing a separate training occurrenc
  expect(response.status).toBe(200);
  expect((await response.json()).proposal.body.items).toEqual([expect.objectContaining({kind:'training-create'})]);
 });
+
+it('reads the latest working sets for a named exercise and compares reps at the requested load', async () => {
+ const fixture = (await import('../../../fixtures/train-history-contract.json')).default;
+ const records = [8, 6, 4].map((reps, index) => {
+  const workoutId = '44444444-4444-4444-8444-44444444444' + index;
+  const day = '2026-10-' + (24 - index);
+  const doc = structuredClone(fixture.completion);
+  Object.assign(doc, {id:workoutId,ownerId:owner});
+  Object.assign(doc.time, {workoutDay:day});
+  doc.exercises = doc.exercises.slice(0,1);
+  Object.assign(doc.exercises[0].sets[0].performed, {weightKg:20,reps});
+  return {...fixture.record,id:workoutId,ownerId:owner,workoutDay:day,order:{...fixture.record.order,day,id:workoutId},current:{kind:'recorded',document:doc}};
+ });
+ const rpc = mocks.rpc.getMockImplementation()!;
+ mocks.rpc.mockImplementation((name,args)=>name==='train_history_progress' ? Promise.resolve({data:{
+  protocolVersion:1,ownerId:owner,scope:{from:null,through:null},records,resolved:[],
+  coverage:{complete:true,workoutCount:3,knownDurationCount:0,unknownDurationCount:3,knownDurationSeconds:'0',undatedWorkoutCount:0},
+ },error:null}):rpc(name,args));
+ let result;
+ mocks.generate.mockImplementationOnce(async options=>{
+  result = await options.tools.readExerciseHistory.execute({name:'杠铃卧推',loadKg:20,limit:2});
+  return {output:{intent:'conversation',replyLocale:'zh',message:'20 公斤最近两次的正式组分别是 8 次和 6 次。',actions:[],planning:null,nextActionWindow:null,memoryUpdates:[]}};
+ });
+ const response=await POST(request({coachId:'training',messages:[{role:'user',content:'比较最近两次 20 公斤杠铃卧推。'}]}));
+ expect(result).toMatchObject({status:'complete',sessions:[
+  {workoutId:records[0].id,day:'2026-10-24',sets:[{weightKg:20,reps:8}]},
+  {workoutId:records[1].id,day:'2026-10-23',sets:[{weightKg:20,reps:6}]},
+ ],comparisons:[{metric:'reps',at:{kind:'loadKg',value:20},values:[8,6]}]});
+ expect(response.status).toBe(200);
+});

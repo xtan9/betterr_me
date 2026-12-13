@@ -37,7 +37,7 @@ describe('current comparable working-set progress',()=>{
  });
  it('ranks a new Web captured convention but never backfills an old legacy convention',()=>{
   const raw=base(),definition=fixture.completion.exercises[0].definition;
-  const row:HistoryRecord={...raw,workoutDay:null,current:{kind:'legacy',record:{workout:{id:raw.id,user_id:raw.ownerId},exercises:[{id:'entry',exercise:{history_recorded_definition:definition},sets:[{id:'set',is_completed:true,set_type:'normal',weight_kg:'0.123',reps:'5',duration_seconds:null}]}]}}};
+  const row:HistoryRecord={...raw,workoutDay:null,current:{kind:'legacy',record:{workout:{id:raw.id,user_id:raw.ownerId},exercises:[{id:'entry',workout_id:raw.id,exercise_id:'exercise',exercise:{id:'exercise',user_id:null,catalog_key:definition.catalogKey,exercise_type:definition.mode,history_recorded_definition:definition},sets:[{id:'set',workout_exercise_id:'entry',is_completed:true,set_type:'normal',weight_kg:'0.123',reps:'5',duration_seconds:null}]}]}}};
   expect(comparableHistory([row])[0].history[0]).toMatchObject({weightKg:0.123,reps:5,workoutDay:null});
   if(row.current?.kind!=='legacy')throw new Error('fixture');row.current.record.exercises[0].exercise={...definition};
   expect(comparableHistory([row])).toEqual([]);
