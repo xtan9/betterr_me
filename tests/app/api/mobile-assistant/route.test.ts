@@ -775,3 +775,26 @@ it('prepares the existing sleep schedule for native review, retaining its wake t
  expect((await response.json()).ui.sleepReview).toEqual({schedule,startTime:'22:30',endTime:'07:00',effectiveDate:'2026-10-01'});
  expect(mocks.rpc.mock.calls.map(([name])=>name)).not.toContain('planner_sleep_commit');
 });
+
+it('prepares just the requested morning on capable phones and leaves the recurring schedule alone', async () => {
+ mocks.generate.mockImplementationOnce(async options => {
+  expect(await options.tools.prepareNightClock.execute({date:'2026-09-22',field:'alarm',time:'06:00'})).toMatchObject({status:'ready-for-review'});
+  return {output:{intent:'conversation',message:'Review Tuesday morning.',planning:null,nextActionWindow:null,memoryUpdates:[],actions:[]}};
+ });
+ const response=await POST(request({coachId:'planning',supportsRecordReview:true,messages:[{role:'user',content:'Wake me at 6 on September 22 only.'}]}));
+ expect(response.status).toBe(200);
+ expect((await response.json()).ui.recordReview).toMatchObject({kind:'night',date:'2026-09-22',field:'alarm',time:'06:00'});
+ expect(mocks.rpc.mock.calls.map(([name])=>name)).not.toContain('planner_sleep_commit');
+});
+
+it('preserves a selected habit day in a sourced conversation while suppressing memory extraction',async()=>{
+ const origin={kind:'habit',id:'61300000-0000-0000-0000-000000000005',date:'2026-09-21'};
+ mocks.generate.mockImplementationOnce(async options=>{
+  expect(options.system).toContain(JSON.stringify(origin));
+  return {output:{intent:'conversation',message:'That habit is selected.',planning:null,nextActionWindow:null,memoryUpdates:[{operation:'upsert',kind:'preference',key:'record',content:'From a selected record',confidence:1,temporality:'durable'}],actions:[]}};
+ });
+ const response=await POST(request({coachId:'planning',supportsRecordReview:true,recordSource:origin,messages:[{role:'user',content:'Discuss this day.'}]}));
+ expect(response.status).toBe(200);
+ expect((await response.json()).ui.recordSource).toEqual(origin);
+ expect(mocks.rpc.mock.calls.find(([name])=>name==='assistant_finish_turn')?.[1]).toMatchObject({p_output:{memoryUpdates:[]}});
+});
