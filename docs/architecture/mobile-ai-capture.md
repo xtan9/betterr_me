@@ -32,7 +32,7 @@ Exercise history uses the latest three matching workouts by default and supports
 
 ### Exercise comparisons and next-workout targets
 
-On supported phones, each exercise comparison links its dated sessions to the original workout and highlights the cited sets. A user can ask to set the working sets for that exercise in an upcoming workout. The phone shows eligible dated workouts, the previous prescription and the proposed load, reps or duration. Explicit confirmation saves the choice for one exercise entry in one occurrence. Starting that occurrence uses the confirmed targets and retains the template’s other set types. Other occurrences and the reusable template keep their own targets.
+On supported phones, each exercise comparison links its dated sessions to the original workout and highlights the cited sets. A user can ask to set the working sets for that exercise in an upcoming workout. The phone shows eligible dated workouts, the previous prescription and the proposed load, reps or duration. Explicit confirmation saves the choice for one exercise entry in one occurrence. A session without a comparable working set still links to its record. Plan choices match the requested measurements before the dated list is limited. Starting that occurrence uses the confirmed targets and retains the template’s other set types. Other occurrences and the reusable template keep their own targets.
 
 From a habit day, a recorded exercise session or a measured night, the user can open an editable draft with the relevant coach. A measured night shares only the text the user reviews and sends. The record reference remains scoped to its conversation and suppresses long-term memory extraction.
 

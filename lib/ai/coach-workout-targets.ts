@@ -30,7 +30,6 @@ export function coachWorkoutTargets(client:SupabaseClient, read:Guard, timezone:
     collect(result:ExerciseHistoryPage) {
       const label=result.exercise.name, name=typeof label==='string'?label:label[locale];
       for(const row of result.sessions) {
-        if(!row.sets.length)continue;
         const key=row.workoutId+'|'+result.exercise.variantKey;
         if (!sources.has(key) && sources.size>=12) continue;
         const sets=new Map([...row.sets,...(sources.get(key)?.sets??[])].map(set=>[set.setId,{entryId:set.entryId,setId:set.setId}]));
@@ -51,9 +50,15 @@ export function coachWorkoutTargets(client:SupabaseClient, read:Guard, timezone:
           const refs=new Set((sources.size?[...sources.values()]:previous.success?previous.data:[]).map(s=>s.exerciseRef));
           const query=exercise??(refs.size===1?[...refs][0]:undefined);
           if(!query)return {status:'clarify-exercise'};
-          const {data,error}=await client.rpc('coach_target_options',{p_exercise:query,p_from:getLocalDateInTimeZone(new Date(referenceAt??Date.now()),timezone),p_day:day??null});
-          if(error)throw error;
-          const options=option.array().max(9).parse(data);
+          const modes=target.durationSeconds!==undefined && target.weightKg===undefined && target.reps===undefined ? ['duration']
+            : target.reps!==undefined && target.durationSeconds===undefined ? (target.weightKg===undefined?['bodyweight_reps']:['weight_reps','weighted_bodyweight','assisted_bodyweight']) : null;
+          const lookup=async (p_modes:string[]|null)=>{
+            const {data,error}=await client.rpc('coach_target_options',{p_exercise:query,p_from:getLocalDateInTimeZone(new Date(referenceAt??Date.now()),timezone),p_day:day??null,p_modes});
+            if(error)throw error;
+            return option.array().max(9).parse(data);
+          };
+          let options=await lookup(modes);
+          if(!options.length && modes)options=await lookup(null);
           if(!options.length)return {status:'no-matching-plan',window:day??'next-28-days'};
           const eligible=options.filter(row=>row.mode==='duration' ? target.durationSeconds!==undefined && target.reps===undefined && target.weightKg===undefined
             : target.reps!==undefined && target.durationSeconds===undefined && (row.mode==='bodyweight_reps'?target.weightKg===undefined:target.weightKg!==undefined));
