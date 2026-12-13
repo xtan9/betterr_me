@@ -169,5 +169,6 @@ it('prepares a target for the phone to confirm and attaches actual exercise-hist
  expect(response.status).toBe(200);
  expect(stored).toMatchObject({ui:{workoutTarget:{choices:[option],target:{sets:3,reps:8,weightKg:20}},
   exerciseSources:[{workoutId:record.id,revision:record.revision,day:record.workoutDay,sets:[{entryId:fixture.completion.exercises[0].id,setId:fixture.completion.exercises[0].sets[0].id}]}]}});
+ expect(mocks.rpc).toHaveBeenCalledWith('coach_target_options',expect.objectContaining({p_modes:['weight_reps','weighted_bodyweight','assisted_bodyweight']}));
  expect(mocks.rpc.mock.calls.some(([name])=>name==='confirm_coach_workout_target')).toBe(false);
 });

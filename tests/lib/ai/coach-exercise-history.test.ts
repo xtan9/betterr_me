@@ -121,3 +121,10 @@ it('continues from the last returned workout and keeps a selected exercise ancho
   expect(await read({name:null,beforeWorkoutId:uuid(9)})).toMatchObject({status:'cursor-unavailable'});
   expect(await read({name:'杠铃卧推',beforeWorkoutId:uuid(2)})).toMatchObject({sessions:[],nextBeforeWorkoutId:null});
 });
+
+it('retains the date of a warm-up-only session without citing it as comparison evidence',async()=>{
+  const collect=vi.fn();
+  const records=[workout(3,[entry(30,bench,[work(20,8)])]),workout(2,[entry(20,bench,[work(20,6)])]),workout(1,[entry(10,bench,[work(20,12,'warmup')])])];
+  await setup(records,undefined,owner,collect).read({name:'Bench'});
+  expect(collect.mock.calls[0][0].sessions[2]).toMatchObject({workoutId:uuid(1),sets:[]});
+});
