@@ -47,8 +47,15 @@ jobs:
           supabase start
           --exclude analytics,edge-runtime,functions,imgproxy,inbucket,meta,storage,studio,vector
 
-      - name: Install PostgreSQL client
-        run: sudo apt-get update && sudo apt-get install --yes postgresql-client
+      - name: Ensure PostgreSQL client is available
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          if ! command -v psql >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends postgresql-client
+          fi
+          psql --version
 
       - name: Prepare authenticated E2E table grants
         run: >-
@@ -78,16 +85,60 @@ jobs:
           printf 'E2E_RUN_ID=gh-%s-%s-%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$SMOKE_PROJECT" >> "$GITHUB_ENV"
 
       - name: Install setup and ${{ matrix.browser }} browsers
-        run: pnpm exec playwright install --with-deps chromium "${{ matrix.browser }}"
+        if: matrix.browser != 'webkit'
+        timeout-minutes: 8
+        shell: bash
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: |
+          # Auth setup always uses headless Chromium. Only Firefox needs a second engine.
+          engines=(chromium)
+          if [[ "$BROWSER" != chromium ]]; then engines+=("$BROWSER"); fi
+          pnpm exec playwright install --with-deps --only-shell "${engines[@]}"
+
+      - name: Start prebuilt Playwright browser server
+        id: webkit_server
+        if: matrix.browser == 'webkit'
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('@playwright/test/package.json').version")"
+          image="mcr.microsoft.com/playwright:v${version}-noble"
+          # Keep Next.js, Supabase and the reporter on the host. Browsers need its loopback.
+          docker run --detach --interactive --init --ipc=host --network=host \
+            --name smoke-playwright --user pwuser -e HOME=/home/pwuser \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/node_modules,target=/opt/pw/node_modules,readonly" \
+            "$image" node /opt/pw/node_modules/@playwright/test/cli.js run-server \
+              --host 127.0.0.1 --port 9323
+          for attempt in {1..30}; do
+            if [[ "$(docker inspect -f '{{.State.Running}}' smoke-playwright)" != true ]]; then break; fi
+            if curl -fs --max-time 1 http://127.0.0.1:9323/json | grep -Fq '"wsEndpointPath":"/"'; then
+              echo 'endpoint=ws://127.0.0.1:9323/' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs smoke-playwright || true
+          exit 1
 
       - name: Build application
         run: pnpm build
 
       - name: Run bounded ${{ matrix.project }} smoke
         env:
+          PW_TEST_CONNECT_WS_ENDPOINT: ${{ steps.webkit_server.outputs.endpoint }}
           SMOKE_PROJECT: ${{ matrix.project }}
         shell: bash
         run: pnpm exec playwright test e2e/cross-browser-smoke.spec.ts --project="$SMOKE_PROJECT"
+
+      - name: Stop prebuilt Playwright browser server
+        if: always() && matrix.browser == 'webkit'
+        shell: bash
+        run: |
+          if docker container inspect smoke-playwright >/dev/null 2>&1; then
+            docker rm --force smoke-playwright
+          fi
 
       - name: Upload ${{ matrix.project }} runtime, retry, and flake evidence
         if: always()

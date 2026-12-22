@@ -17,11 +17,40 @@ describe("scheduled cross-browser smoke workflow", () => {
     expect(workflow).toContain(
       "playwright test e2e/cross-browser-smoke.spec.ts --project=\"$SMOKE_PROJECT\"",
     );
-    expect(workflow).toContain(
-      'playwright install --with-deps chromium "${{ matrix.browser }}"',
-    );
+    expect(workflow).toContain("fail-fast: false");
+    expect(workflow).not.toContain("--no-deps");
+    expect(workflow).not.toContain("continue-on-error: true");
     expect(workflow).not.toContain("visual-regression");
     expect(workflow).not.toContain("pnpm test:e2e\n");
+  });
+
+  it("uses prebuilt browsers for both WebKit projects and keeps Chromium for auth", () => {
+    for (const project of ["webkit", "mobile-safari"]) {
+      expect(workflow).toContain(`- project: ${project}\n            browser: webkit`);
+    }
+    const native = workflow.slice(
+      workflow.indexOf("- name: Install setup"),
+      workflow.indexOf("- name: Start prebuilt"),
+    );
+    expect(native).toContain("if: matrix.browser != 'webkit'");
+    expect(native).toContain("engines=(chromium)");
+    expect(native).toContain('engines+=("$BROWSER")');
+    expect(native).toContain('playwright install --with-deps --only-shell "${engines[@]}"');
+
+    const server = workflow.slice(
+      workflow.indexOf("- name: Start prebuilt"),
+      workflow.indexOf("- name: Build application"),
+    );
+    expect(server).toContain("if: matrix.browser == 'webkit'");
+    expect(server).toContain("require('@playwright/test/package.json').version");
+    expect(server).toContain("mcr.microsoft.com/playwright:v${version}-noble");
+    expect(server).toContain("--network=host");
+    expect(server).toContain("run-server");
+    expect(server).toContain("--host 127.0.0.1 --port 9323");
+    expect(server).toContain("endpoint=ws://127.0.0.1:9323/");
+    expect(workflow).toContain("PW_TEST_CONNECT_WS_ENDPOINT: ${{ steps.webkit_server.outputs.endpoint }}");
+    expect(workflow).toContain("if: always() && matrix.browser == 'webkit'");
+    expect(workflow).toContain("docker rm --force smoke-playwright");
   });
 
   it("isolates state per project and retains per-project retry and flake evidence", () => {
