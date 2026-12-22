@@ -1,13 +1,15 @@
 name: Cross-Browser Smoke
 
 on:
+  push:
+    branches: [fix/cross-browser-smoke-1123]
   schedule:
     # Nightly after the primary Chromium E2E schedule.
     - cron: '30 7 * * *'
   workflow_dispatch:
 
 concurrency:
-  group: cross-browser-smoke-${{ github.ref }}
+  group: validate-1123-all-browsers-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -139,3 +141,14 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
           compression-level: 9
+
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: 16ea2e27e2f426fd5e0616cebaa9adf96fa6d959
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node-pnpm
+      - run: pnpm exec vitest run tests/scripts/cross-browser-smoke-workflow.test.ts tests/scripts/github-actions-runtime-policy.test.ts
