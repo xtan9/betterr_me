@@ -1,8 +1,6 @@
 name: Cross-Browser Smoke
 
 on:
-  push:
-    branches: [fix/cross-browser-smoke-1123]
   schedule:
     # Nightly after the primary Chromium E2E schedule.
     - cron: '30 7 * * *'

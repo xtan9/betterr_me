@@ -1,0 +1,17 @@
+name: Validate smoke workflow contracts
+on:
+  push:
+    branches: [fix/cross-browser-smoke-1123]
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: d3377b811c53cf7c724c87bb47a80e126bf45088
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node-pnpm
+      - run: pnpm exec vitest run tests/scripts/cross-browser-smoke-workflow.test.ts tests/scripts/github-actions-runtime-policy.test.ts
