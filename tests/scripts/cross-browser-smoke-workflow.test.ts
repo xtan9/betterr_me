@@ -24,32 +24,22 @@ describe("scheduled cross-browser smoke workflow", () => {
     expect(workflow).not.toContain("pnpm test:e2e\n");
   });
 
-  it("uses prebuilt browsers for both WebKit projects and keeps Chromium for auth", () => {
-    for (const project of ["webkit", "mobile-safari"]) {
-      expect(workflow).toContain(`- project: ${project}\n            browser: webkit`);
-    }
-    const native = workflow.slice(
-      workflow.indexOf("- name: Install setup"),
-      workflow.indexOf("- name: Start prebuilt"),
+  it("uses the locked Playwright image for all projects, including Chromium auth setup", () => {
+    expect(workflow).not.toContain("playwright install");
+    expect(workflow).not.toContain("matrix.browser");
+    expect(workflow).toContain("require('@playwright/test/package.json').version");
+    expect(workflow).toContain("mcr.microsoft.com/playwright:v${version}-noble");
+    expect(workflow).toMatch(/docker pull .*&[\s\S]*?supabase start[\s\S]*?wait "\$pull_pid"/);
+    expect(workflow).toContain("IMAGE: ${{ steps.prepare.outputs.image }}");
+    expect(workflow).toContain("docker run --pull=never");
+    expect(workflow).toContain("--network=host");
+    expect(workflow).toContain("run-server");
+    expect(workflow).toContain("--host 127.0.0.1 --port 9323");
+    expect(workflow).toContain("endpoint=ws://127.0.0.1:9323/");
+    expect(workflow).toContain(
+      "PW_TEST_CONNECT_WS_ENDPOINT: ${{ steps.browsers.outputs.endpoint }}",
     );
-    expect(native).toContain("if: matrix.browser != 'webkit'");
-    expect(native).toContain("engines=(chromium)");
-    expect(native).toContain('engines+=("$BROWSER")');
-    expect(native).toContain('playwright install --with-deps --only-shell "${engines[@]}"');
-
-    const server = workflow.slice(
-      workflow.indexOf("- name: Start prebuilt"),
-      workflow.indexOf("- name: Build application"),
-    );
-    expect(server).toContain("if: matrix.browser == 'webkit'");
-    expect(server).toContain("require('@playwright/test/package.json').version");
-    expect(server).toContain("mcr.microsoft.com/playwright:v${version}-noble");
-    expect(server).toContain("--network=host");
-    expect(server).toContain("run-server");
-    expect(server).toContain("--host 127.0.0.1 --port 9323");
-    expect(server).toContain("endpoint=ws://127.0.0.1:9323/");
-    expect(workflow).toContain("PW_TEST_CONNECT_WS_ENDPOINT: ${{ steps.webkit_server.outputs.endpoint }}");
-    expect(workflow).toContain("if: always() && matrix.browser == 'webkit'");
+    expect(workflow).toMatch(/Stop prebuilt Playwright browser server\n +if: always\(\)/);
     expect(workflow).toContain("docker rm --force smoke-playwright");
   });
 
