@@ -23,15 +23,6 @@ jobs:
       fail-fast: false
       matrix:
         project: [firefox, webkit, mobile-chrome, mobile-safari]
-        include:
-          - project: firefox
-            browser: firefox
-          - project: webkit
-            browser: webkit
-          - project: mobile-chrome
-            browser: chromium
-          - project: mobile-safari
-            browser: webkit
 
     steps:
       - name: Checkout repository
@@ -42,22 +33,39 @@ jobs:
         with:
           version: 2.109.1
 
-      - name: Start disposable Supabase and apply migrations
-        run: >-
-          supabase start
-          --exclude analytics,edge-runtime,functions,imgproxy,inbucket,meta,storage,studio,vector
+      - name: Setup Node.js, pnpm, and dependencies
+        uses: ./.github/actions/setup-node-pnpm
 
-      - name: Install PostgreSQL client
-        run: sudo apt-get update && sudo apt-get install --yes postgresql-client
+      - name: Start disposable Supabase and pull Playwright in parallel
+        id: prepare
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('@playwright/test/package.json').version")"
+          image="mcr.microsoft.com/playwright:v${version}-noble"
+          # Overlap the image pull with database startup and migrations.
+          timeout --kill-after=15s 8m docker pull --quiet "$image" &
+          pull_pid=$!
+          supabase start \
+            --exclude analytics,edge-runtime,functions,imgproxy,inbucket,meta,storage,studio,vector
+          wait "$pull_pid"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure PostgreSQL client is available
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          if ! command -v psql >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends postgresql-client
+          fi
+          psql --version
 
       - name: Prepare authenticated E2E table grants
         run: >-
           psql postgresql://postgres:postgres@127.0.0.1:54322/postgres
           -v ON_ERROR_STOP=1
           -f supabase/tests/e2e_local_authenticated_grants.sql
-
-      - name: Setup Node.js, pnpm, and dependencies
-        uses: ./.github/actions/setup-node-pnpm
 
       - name: Configure isolated smoke run
         shell: bash
@@ -77,17 +85,48 @@ jobs:
           printf 'E2E_DATA_MODE=disposable\n' >> "$GITHUB_ENV"
           printf 'E2E_RUN_ID=gh-%s-%s-%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$SMOKE_PROJECT" >> "$GITHUB_ENV"
 
-      - name: Install setup and ${{ matrix.browser }} browsers
-        run: pnpm exec playwright install --with-deps chromium "${{ matrix.browser }}"
+      - name: Start prebuilt Playwright browser server
+        id: browsers
+        timeout-minutes: 2
+        shell: bash
+        env:
+          IMAGE: ${{ steps.prepare.outputs.image }}
+        run: |
+          set -euo pipefail
+          # Keep Next.js, Supabase and the reporter on the host. Browsers need its loopback.
+          docker run --pull=never --detach --interactive --init --ipc=host --network=host \
+            --name smoke-playwright --user pwuser -e HOME=/home/pwuser \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/node_modules,target=/opt/pw/node_modules,readonly" \
+            "$IMAGE" node /opt/pw/node_modules/@playwright/test/cli.js run-server \
+              --host 127.0.0.1 --port 9323
+          for attempt in {1..30}; do
+            if [[ "$(docker inspect -f '{{.State.Running}}' smoke-playwright)" != true ]]; then break; fi
+            if curl -fs --max-time 1 http://127.0.0.1:9323/json | grep -Fq '"wsEndpointPath":"/"'; then
+              echo 'endpoint=ws://127.0.0.1:9323/' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs smoke-playwright || true
+          exit 1
 
       - name: Build application
         run: pnpm build
 
       - name: Run bounded ${{ matrix.project }} smoke
         env:
+          PW_TEST_CONNECT_WS_ENDPOINT: ${{ steps.browsers.outputs.endpoint }}
           SMOKE_PROJECT: ${{ matrix.project }}
         shell: bash
         run: pnpm exec playwright test e2e/cross-browser-smoke.spec.ts --project="$SMOKE_PROJECT"
+
+      - name: Stop prebuilt Playwright browser server
+        if: always()
+        shell: bash
+        run: |
+          if docker container inspect smoke-playwright >/dev/null 2>&1; then
+            docker rm --force smoke-playwright
+          fi
 
       - name: Upload ${{ matrix.project }} runtime, retry, and flake evidence
         if: always()
